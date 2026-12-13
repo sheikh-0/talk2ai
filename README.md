@@ -20,6 +20,25 @@ Nothing is stored on a server except what Anthropic receives for each answer. Sp
 
 If recognition says the language is downloading, give it a minute on Wi-Fi.
 
+## Install for a real car: Play internal testing
+
+As with Car-a-oki, a real car only lists the app when Google Play installed it, so it goes through the Play Console's **Internal testing** track: listed testers only, no store listing, no Play review.
+
+Signing uses Car-a-oki's upload key (Play allows one upload key for several apps): `keystore.properties` in the project root, git-ignored, points at `~/.android/car-a-oki-upload.jks`.
+
+One-time setup in the Play Console:
+1. **Create app**: name Talk2AI, app, free.
+2. **Test and release → Setup → Advanced settings → Form factors**: add **Android Auto** and accept its terms.
+3. **Testing → Internal testing → Testers**: pick the same email list as Car-a-oki.
+4. **App content**: the microphone permission means Play wants a **privacy policy** URL, and a **Data safety** form (audio is processed on the device; the recognized text is sent to the chosen AI provider to answer, not stored by the app; API keys stay on the phone).
+
+Each release:
+1. Raise `versionCode` in `app/build.gradle.kts`, then `./gradlew bundleRelease`.
+2. Check the R8 build on the phone first: `./gradlew assembleStaging`, install `app-staging.apk`, open it once, and run a question (see CLAUDE.md).
+3. **Internal testing → Create new release**: upload `app/build/outputs/bundle/release/app-release.aab` (first time: accept Play App Signing), optionally `app/build/outputs/mapping/release/mapping.txt`, then **Save and publish**.
+4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. Remove adb copies first (`adb uninstall app.talk2ai`); the API key has to be entered again in the Play copy.
+5. Reconnect the phone to the car; if Talk2AI isn't in the launcher, tick it under Android Auto settings → **Customize launcher**.
+
 ## Known limits
 
 - Needs Android 13+ and a car that supports Car App API level 5 (car microphone).
