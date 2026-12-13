@@ -1,0 +1,229 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package app.talk2ai.talk
+
+import app.talk2ai.assistant.Assistant
+import app.talk2ai.assistant.Reply
+import app.talk2ai.assistant.Turn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TalkEngineTest {
+
+    private class FakeListener(vararg heard: Heard, private val partial: String? = null) : Listener {
+        val queue = ArrayDeque(heard.toList())
+        val followUps = mutableListOf<Boolean>()
+        var hang = false
+
+        override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard {
+            followUps += followUp
+            partial?.let(onPartial)
+            if (hang) awaitCancellation()
+            return queue.removeFirstOrNull() ?: Heard.Silence
+        }
+    }
+
+    private class FakeAssistant(vararg replies: Reply) : Assistant {
+        val queue = ArrayDeque(replies.toList())
+        val received = mutableListOf<List<Turn>>()
+
+        override suspend fun reply(history: List<Turn>): Reply {
+            received += history
+            return queue.removeFirst()
+        }
+    }
+
+    private class FakeVoice : Voice {
+        val said = mutableListOf<String>()
+        var hang = false
+
+        override suspend fun say(text: String) {
+            said += text
+            if (hang) awaitCancellation()
+        }
+    }
+
+    private class FakeFocus(private val granted: Boolean = true) : Focus {
+        var acquired = 0
+        var released = 0
+        var onLost: (() -> Unit)? = null
+
+        override fun acquire(onLost: () -> Unit): Boolean {
+            acquired++
+            this.onLost = onLost
+            return granted
+        }
+
+        override fun release() {
+            released++
+        }
+    }
+
+    private class Harness(scope: CoroutineScope, vararg replies: Reply, followUp: Boolean = false, focusGranted: Boolean = true) {
+        val assistant = FakeAssistant(*replies)
+        val voice = FakeVoice()
+        val focus = FakeFocus(focusGranted)
+        var followUpOn = followUp
+        val engine = TalkEngine(scope, assistant, voice, focus) { followUpOn }
+    }
+
+    private fun TestScope.harness(vararg replies: Reply, followUp: Boolean = false, focusGranted: Boolean = true) =
+        Harness(this, *replies, followUp = followUp, focusGranted = focusGranted)
+
+    @Test
+    fun `one question is answered aloud and the conversation ends`() = runTest {
+        val h = harness(Reply.Done("Paris."))
+        h.engine.start(FakeListener(Heard.Speech("Capital of France?")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Paris."), h.voice.said)
+        assertEquals(listOf(Turn.user("Capital of France?"), Turn.assistant("Paris.")), h.engine.state.value.transcript)
+        assertEquals(TalkState.Phase.IDLE, h.engine.state.value.phase)
+        assertNull(h.engine.state.value.message)
+        assertEquals(1, h.focus.acquired)
+        assertEquals(1, h.focus.released)
+    }
+
+    @Test
+    fun `with follow-up on it listens again and ends quietly on silence`() = runTest {
+        val h = harness(Reply.Done("Paris."), Reply.Done("About two million."), followUp = true)
+        val listener = FakeListener(Heard.Speech("Capital of France?"), Heard.Speech("How many people?"), Heard.Silence)
+        h.engine.start(listener)
+        advanceUntilIdle()
+
+        assertEquals(listOf(false, true, true), listener.followUps)
+        assertEquals(4, h.engine.state.value.transcript.size)
+        assertEquals(listOf(Turn.user("Capital of France?"), Turn.assistant("Paris."), Turn.user("How many people?")), h.assistant.received[1])
+        assertNull(h.engine.state.value.message)
+    }
+
+    @Test
+    fun `silence on the first listen says nothing was heard and asks no one`() = runTest {
+        val h = harness()
+        h.engine.start(FakeListener(Heard.Silence))
+        advanceUntilIdle()
+
+        assertEquals(TalkEngine.MSG_NOTHING_HEARD, h.engine.state.value.message)
+        assertTrue(h.assistant.received.isEmpty())
+        assertTrue(h.voice.said.isEmpty())
+    }
+
+    @Test
+    fun `a failed answer is spoken and the unanswered question is not kept`() = runTest {
+        val h = harness(Reply.Failed("Claude is busy"), Reply.Done("Paris."))
+        h.engine.start(FakeListener(Heard.Speech("Capital of France?")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Claude is busy"), h.voice.said)
+        assertEquals("Claude is busy", h.engine.state.value.message)
+        assertTrue(h.engine.state.value.transcript.isEmpty())
+
+        h.engine.start(FakeListener(Heard.Speech("Capital of France?")))
+        advanceUntilIdle()
+        assertEquals(listOf(Turn.user("Capital of France?")), h.assistant.received[1])
+    }
+
+    @Test
+    fun `a listening failure is spoken without asking the assistant`() = runTest {
+        val h = harness()
+        h.engine.start(FakeListener(Heard.Failed("Allow the microphone")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Allow the microphone"), h.voice.said)
+        assertEquals("Allow the microphone", h.engine.state.value.message)
+        assertTrue(h.assistant.received.isEmpty())
+    }
+
+    @Test
+    fun `the conversation carries over to the next tap until a new one is started`() = runTest {
+        val h = harness(Reply.Done("Paris."), Reply.Done("About two million."), Reply.Done("Hello."))
+        h.engine.start(FakeListener(Heard.Speech("Capital of France?")))
+        advanceUntilIdle()
+        h.engine.start(FakeListener(Heard.Speech("How many people?")))
+        advanceUntilIdle()
+        assertEquals(3, h.assistant.received[1].size)
+
+        h.engine.newConversation()
+        assertTrue(h.engine.state.value.transcript.isEmpty())
+        h.engine.start(FakeListener(Heard.Speech("Hi")))
+        advanceUntilIdle()
+        assertEquals(listOf(Turn.user("Hi")), h.assistant.received[2])
+    }
+
+    @Test
+    fun `stop while speaking ends the turn and releases the audio`() = runTest {
+        val h = harness(Reply.Done("A long answer"), followUp = true)
+        h.voice.hang = true
+        h.engine.start(FakeListener(Heard.Speech("Tell me a story")))
+        runCurrent()
+        assertEquals(TalkState.Phase.SPEAKING, h.engine.state.value.phase)
+
+        h.engine.stop()
+        advanceUntilIdle()
+        assertEquals(TalkState.Phase.IDLE, h.engine.state.value.phase)
+        assertEquals(1, h.focus.released)
+        assertEquals(2, h.engine.state.value.transcript.size)
+    }
+
+    @Test
+    fun `losing the audio focus stops the conversation`() = runTest {
+        val h = harness()
+        val listener = FakeListener().apply { hang = true }
+        h.engine.start(listener)
+        runCurrent()
+        assertEquals(TalkState.Phase.LISTENING, h.engine.state.value.phase)
+
+        h.focus.onLost!!.invoke()
+        advanceUntilIdle()
+        assertEquals(TalkState.Phase.IDLE, h.engine.state.value.phase)
+    }
+
+    @Test
+    fun `without audio focus the conversation still runs, and nothing is released`() = runTest {
+        val h = harness(Reply.Done("Paris."), focusGranted = false)
+        h.engine.start(FakeListener(Heard.Speech("Capital of France?")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Paris."), h.voice.said)
+        assertEquals(0, h.focus.released)
+    }
+
+    @Test
+    fun `what is recognized so far shows while listening`() = runTest {
+        val h = harness()
+        val listener = FakeListener(partial = "Capital of").apply { hang = true }
+        h.engine.start(listener)
+        runCurrent()
+
+        assertEquals("Capital of", h.engine.state.value.partial)
+        h.engine.stop()
+        advanceUntilIdle()
+        assertNull(h.engine.state.value.partial)
+    }
+
+    @Test
+    fun `a second tap while talking doesn't start a second conversation`() = runTest {
+        val h = harness()
+        val first = FakeListener().apply { hang = true }
+        val second = FakeListener(Heard.Speech("ignored"))
+        h.engine.start(first)
+        runCurrent()
+        h.engine.start(second)
+        runCurrent()
+
+        assertTrue(second.followUps.isEmpty())
+        assertFalse(h.engine.state.value.phase == TalkState.Phase.IDLE)
+        h.engine.stop()
+        advanceUntilIdle()
+    }
+}

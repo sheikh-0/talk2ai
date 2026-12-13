@@ -1,0 +1,93 @@
+package app.talk2ai.ui
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.talk2ai.AppGraph
+import app.talk2ai.voice.PhoneMicInput
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class MainActivity : ComponentActivity() {
+
+    private val micAllowed = MutableStateFlow(false)
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micAllowed.value = granted
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val engine = AppGraph.engine
+        val settings = AppGraph.settings
+        val usage = AppGraph.usage
+        val actions = PhoneActions(
+            onTalk = { engine.start(AppGraph.listener(PhoneMicInput(this))) },
+            onStop = engine::stop,
+            onNewConversation = engine::newConversation,
+            onAllowMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
+            onSelectProvider = settings::setProvider,
+            onSaveApiKey = settings::setApiKey,
+            onSelectModel = settings::setModel,
+            onWebSearch = settings::setWebSearch,
+            onSelectLimit = settings::setMonthlyLimit,
+            onResetUsage = usage::reset,
+            onSelectLanguage = settings::setLanguage,
+            onFollowUp = settings::setFollowUp,
+            onVoiceSettings = ::openVoiceSettings,
+        )
+        val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicDarkColorScheme(this)
+        } else {
+            darkColorScheme(primary = Color(FALLBACK_PRIMARY))
+        }
+        setContent {
+            val talk by engine.state.collectAsStateWithLifecycle()
+            val mic by micAllowed.collectAsStateWithLifecycle()
+            val provider by settings.provider.collectAsStateWithLifecycle()
+            val hints by settings.keyHints.collectAsStateWithLifecycle()
+            val models by settings.models.collectAsStateWithLifecycle()
+            val webSearch by settings.webSearch.collectAsStateWithLifecycle()
+            val limit by settings.monthlyLimitUsd.collectAsStateWithLifecycle()
+            val spent by usage.usage.collectAsStateWithLifecycle()
+            val language by settings.language.collectAsStateWithLifecycle()
+            val followUp by settings.followUp.collectAsStateWithLifecycle()
+            val ui = PhoneUi(talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp)
+            MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        micAllowed.value = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun openVoiceSettings() {
+        try {
+            startActivity(Intent(ACTION_TTS_SETTINGS))
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No text-to-speech settings screen", e)
+        }
+    }
+
+    private companion object {
+        const val TAG = "MainActivity"
+        const val ACTION_TTS_SETTINGS = "com.android.settings.TTS_SETTINGS"
+        const val FALLBACK_PRIMARY = 0xFF7CD4FF
+    }
+}

@@ -1,0 +1,127 @@
+package app.talk2ai.settings
+
+import android.content.Context
+import androidx.core.content.edit
+import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.Provider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.Locale
+
+/**
+ * Everything chosen on the phone. API keys live in their own preferences file, excluded from
+ * backup and device transfer (see res/xml); app-private storage keeps them from other apps.
+ */
+class TalkSettings(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val secrets = context.getSharedPreferences(SECRETS, Context.MODE_PRIVATE)
+
+    private val _provider = MutableStateFlow(Provider.byName(prefs.getString(KEY_PROVIDER, null)) ?: Provider.DEFAULT)
+
+    /** Who answers. */
+    val provider: StateFlow<Provider> = _provider.asStateFlow()
+
+    private val _models = MutableStateFlow(Provider.entries.associateWith(::loadModel))
+
+    /** The model chosen for each provider. */
+    val models: StateFlow<Map<Provider, AiModel>> = _models.asStateFlow()
+
+    private val _keyHints = MutableStateFlow(Provider.entries.associateWith { hintFor(apiKey(it)) })
+
+    /** Last characters of each saved key for display; providers without a key are absent. */
+    val keyHints: StateFlow<Map<Provider, String?>> = _keyHints.asStateFlow()
+
+    private val _webSearch = MutableStateFlow(prefs.getBoolean(KEY_WEB_SEARCH, true))
+
+    /** Whether the assistant may search the web for live answers (weather, traffic, news). */
+    val webSearch: StateFlow<Boolean> = _webSearch.asStateFlow()
+
+    private val _monthlyLimitUsd = MutableStateFlow(prefs.getInt(KEY_LIMIT, NO_LIMIT).takeIf { it > 0 })
+
+    /** Dollars per calendar month after which no assistant is asked any more; null = no limit. */
+    val monthlyLimitUsd: StateFlow<Int?> = _monthlyLimitUsd.asStateFlow()
+
+    private val _language = MutableStateFlow(
+        SpeechLanguage.byTag(prefs.getString(KEY_LANGUAGE, null)) ?: SpeechLanguage.forLocale(Locale.getDefault()),
+    )
+    val language: StateFlow<SpeechLanguage> = _language.asStateFlow()
+
+    private val _followUp = MutableStateFlow(prefs.getBoolean(KEY_FOLLOW_UP, true))
+
+    /** Whether the assistant listens again after answering, so the user can just keep talking. */
+    val followUp: StateFlow<Boolean> = _followUp.asStateFlow()
+
+    fun model(provider: Provider): AiModel = _models.value.getValue(provider)
+
+    fun setProvider(provider: Provider) {
+        _provider.value = provider
+        prefs.edit { putString(KEY_PROVIDER, provider.name) }
+    }
+
+    /** Chooses [model] for its provider; doesn't switch provider. */
+    fun setModel(model: AiModel) {
+        _models.update { it + (model.provider to model) }
+        prefs.edit { putString(modelKey(model.provider), model.id) }
+    }
+
+    fun setWebSearch(enabled: Boolean) {
+        _webSearch.value = enabled
+        prefs.edit { putBoolean(KEY_WEB_SEARCH, enabled) }
+    }
+
+    fun setMonthlyLimit(usd: Int?) {
+        val value = usd?.takeIf { it > 0 }
+        _monthlyLimitUsd.value = value
+        prefs.edit { putInt(KEY_LIMIT, value ?: NO_LIMIT) }
+    }
+
+    fun setLanguage(language: SpeechLanguage) {
+        _language.value = language
+        prefs.edit { putString(KEY_LANGUAGE, language.tag) }
+    }
+
+    fun setFollowUp(enabled: Boolean) {
+        _followUp.value = enabled
+        prefs.edit { putBoolean(KEY_FOLLOW_UP, enabled) }
+    }
+
+    fun apiKey(provider: Provider): String? = secrets.getString(secretKey(provider), null)
+
+    /** Saves [key] (trimmed) for [provider]; blank removes it. */
+    fun setApiKey(provider: Provider, key: String?) {
+        val value = key?.trim()?.takeIf(String::isNotEmpty)
+        secrets.edit { if (value == null) remove(secretKey(provider)) else putString(secretKey(provider), value) }
+        _keyHints.update { it + (provider to hintFor(value)) }
+    }
+
+    private fun loadModel(provider: Provider): AiModel =
+        AiModel.byId(prefs.getString(modelKey(provider), null))?.takeIf { it.provider == provider }
+            ?: AiModel.defaultFor(provider)
+
+    private fun hintFor(key: String?): String? = key?.let { "…" + it.takeLast(HINT_CHARS) }
+
+    companion object {
+        /** The choices offered on the phone, in dollars; null = no limit. */
+        val LIMIT_CHOICES_USD: List<Int?> = listOf(null, 1, 2, 5, 10, 20)
+
+        private const val PREFS = "settings"
+        private const val SECRETS = "secrets"
+        private const val KEY_PROVIDER = "provider"
+        private const val KEY_WEB_SEARCH = "web_search"
+        private const val KEY_LIMIT = "monthly_limit_usd"
+        private const val KEY_LANGUAGE = "speech_language"
+        private const val KEY_FOLLOW_UP = "follow_up"
+        private const val HINT_CHARS = 4
+        private const val NO_LIMIT = 0
+
+        private fun modelKey(provider: Provider) = "model_" + provider.name.lowercase(Locale.ROOT)
+
+        private fun secretKey(provider: Provider) = when (provider) {
+            Provider.CLAUDE -> "anthropic_api_key"
+            Provider.CHATGPT -> "openai_api_key"
+            Provider.GEMINI -> "gemini_api_key"
+        }
+    }
+}

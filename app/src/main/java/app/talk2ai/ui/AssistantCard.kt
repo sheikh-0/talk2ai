@@ -1,0 +1,220 @@
+package app.talk2ai.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.talk2ai.R
+import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.ApiUsage
+import app.talk2ai.assistant.Provider
+import app.talk2ai.settings.TalkSettings
+import java.util.Locale
+
+/** Who answers (provider, key, model), web search, the monthly limit and what it has cost. */
+@Composable
+fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
+    SectionCard(title = "Assistant", icon = R.drawable.ic_key) {
+        Choice(Provider.entries, ui.provider, { it.label }, actions.onSelectProvider)
+        Caption(
+            "Answers come from ${ui.provider.label}, with your ${ui.provider.company} API key (${ui.provider.keySite}). " +
+                "Speech recognition and the reading voice run on the phone at no cost.",
+        )
+        key(ui.provider) { ApiKeyField(ui.provider, ui.keyHint, actions.onSaveApiKey) }
+        if (ui.keyHint != null) {
+            HorizontalDivider()
+            ModelPicker(ui.model, actions.onSelectModel)
+        }
+        HorizontalDivider()
+        SwitchRow(
+            title = "Search the web",
+            caption = "For weather, traffic, news and other live questions. The assistant searches only when it " +
+                "needs to. A searching answer takes longer (often 10 to 20 seconds) and costs about " +
+                "${formatCents(ui.model.searchExchangeUsd)} with ${ui.model.shortLabel}, mostly for reading the results.",
+            checked = ui.webSearch,
+            onChange = actions.onWebSearch,
+        )
+        HorizontalDivider()
+        LimitPicker(ui.monthlyLimitUsd, actions.onSelectLimit)
+        HorizontalDivider()
+        Spending(ui.usage, ui.month, ui.monthlyLimitUsd, actions.onResetUsage)
+    }
+}
+
+@Composable
+private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, option ->
+            SegmentedButton(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
+                label = { Text(label(option), maxLines = 1) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApiKeyField(provider: Provider, hint: String?, onSave: (Provider, String?) -> Unit) {
+    if (hint != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${provider.company} API key saved", style = MaterialTheme.typography.titleSmall)
+                Caption("Ends in $hint")
+            }
+            TextButton(onClick = { onSave(provider, null) }) { Text("Remove") }
+        }
+        return
+    }
+    var draft by rememberSaveable { mutableStateOf("") }
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("${provider.company} API key") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    )
+    Button(
+        onClick = {
+            onSave(provider, draft)
+            draft = ""
+        },
+        enabled = draft.isNotBlank(),
+    ) { Text("Save key") }
+}
+
+@Composable
+private fun ModelPicker(selected: AiModel, onSelect: (AiModel) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Model", style = MaterialTheme.typography.titleSmall)
+        Choice(AiModel.of(selected.provider), selected, AiModel::shortLabel, onSelect)
+        Caption("${selected.label}: ${TIER_NOTES.getValue(selected.tier)} About ${formatCents(selected.typicalExchangeUsd)} per answer.")
+    }
+}
+
+private val TIER_NOTES = mapOf(
+    AiModel.Tier.BEST to "the strongest model.",
+    AiModel.Tier.BALANCED to "fast and good for everyday questions.",
+    AiModel.Tier.CHEAPEST to "the fastest and cheapest.",
+)
+
+@Composable
+private fun LimitPicker(limitUsd: Int?, onSelect: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Monthly limit", style = MaterialTheme.typography.titleSmall)
+            Caption("For all assistants together. Once reached, none is asked again until the month ends.")
+        }
+        Box {
+            OutlinedButton(onClick = { open = true }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                Text(limitLabel(limitUsd))
+                Spacer(Modifier.width(4.dp))
+                Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                TalkSettings.LIMIT_CHOICES_USD.forEach { choice ->
+                    DropdownMenuItem(
+                        text = { Text(limitLabel(choice)) },
+                        onClick = {
+                            open = false
+                            onSelect(choice)
+                        },
+                        trailingIcon = if (choice == limitUsd) {
+                            { Icon(painterResource(R.drawable.ic_check), contentDescription = "Selected") }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Spending(usage: ApiUsage, month: String, limitUsd: Int?, onReset: () -> Unit) {
+    val spent = usage.spentUsdIn(month)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("This month", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(
+                ApiUsage.formatUsd(spent) + (limitUsd?.let { " of $$it" } ?: ""),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (usage.limitMessage(limitUsd, month) != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
+        if (limitUsd != null) {
+            LinearProgressIndicator(
+                progress = { (spent / limitUsd).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                // The default track is pale enough to read as a full bar at $0.
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Caption(
+                "Since reset: ${count(usage.answers, "answer")} · ${count(usage.searches, "search", "searches")} · " +
+                    "${formatTokens(usage.inputTokens)} in / ${formatTokens(usage.outputTokens)} out tokens · " +
+                    "≈ ${ApiUsage.formatUsd(usage.costUsd)}",
+                modifier = Modifier.weight(1f),
+            )
+            if (usage.answers > 0) TextButton(onClick = onReset) { Text("Reset") }
+        }
+        Caption("Estimated from list prices.")
+    }
+}
+
+private fun count(n: Long, one: String, many: String = one + "s") = "$n ${if (n == 1L) one else many}"
+
+private fun limitLabel(usd: Int?): String = usd?.let { "$$it" } ?: "No limit"
+
+private fun formatTokens(tokens: Long): String = String.format(Locale.US, "%,d", tokens)
+
+/** "1.4¢" for a cent or more, "0.02¢" below one. */
+private fun formatCents(usd: Double): String {
+    val cents = usd * CENTS_PER_USD
+    return String.format(Locale.US, if (cents >= 1) "%.1f¢" else "%.2f¢", cents)
+}
+
+private const val CENTS_PER_USD = 100

@@ -1,0 +1,41 @@
+package app.talk2ai.ui
+
+import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.ApiUsage
+import app.talk2ai.assistant.Provider
+import app.talk2ai.settings.SpeechLanguage
+import app.talk2ai.talk.TalkState
+
+/** Everything the phone screen shows. */
+data class PhoneUi(
+    val talk: TalkState,
+    val micAllowed: Boolean,
+    val provider: Provider,
+    val keyHints: Map<Provider, String?>,
+    val models: Map<Provider, AiModel>,
+    val webSearch: Boolean,
+    val monthlyLimitUsd: Int?,
+    val usage: ApiUsage,
+    val month: String,
+    val language: SpeechLanguage,
+    val followUp: Boolean,
+) {
+    val model: AiModel get() = models.getValue(provider)
+    val keyHint: String? get() = keyHints[provider]
+}
+
+class PhoneActions(
+    val onTalk: () -> Unit,
+    val onStop: () -> Unit,
+    val onNewConversation: () -> Unit,
+    val onAllowMic: () -> Unit,
+    val onSelectProvider: (Provider) -> Unit,
+    val onSaveApiKey: (Provider, String?) -> Unit,
+    val onSelectModel: (AiModel) -> Unit,
+    val onWebSearch: (Boolean) -> Unit,
+    val onSelectLimit: (Int?) -> Unit,
+    val onResetUsage: () -> Unit,
+    val onSelectLanguage: (SpeechLanguage) -> Unit,
+    val onFollowUp: (Boolean) -> Unit,
+    val onVoiceSettings: () -> Unit,
+)

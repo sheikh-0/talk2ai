@@ -1,0 +1,101 @@
+package app.talk2ai
+
+import android.content.Context
+import app.talk2ai.assistant.ClaudeAssistant
+import app.talk2ai.assistant.ApiUsageStore
+import app.talk2ai.assistant.Provider
+import app.talk2ai.assistant.RoutingAssistant
+import app.talk2ai.assistant.http.GeminiProtocol
+import app.talk2ai.assistant.http.HttpAssistant
+import app.talk2ai.assistant.http.JsonApi
+import app.talk2ai.assistant.http.OpenAiProtocol
+import app.talk2ai.assistant.http.Protocol
+import app.talk2ai.assistant.LimitedAssistant
+import app.talk2ai.assistant.UsageRecordingAssistant
+import app.talk2ai.settings.TalkSettings
+import app.talk2ai.talk.TalkEngine
+import app.talk2ai.voice.AudioFocus
+import app.talk2ai.voice.AudioInput
+import app.talk2ai.voice.Speaker
+import app.talk2ai.voice.SpeechListener
+import android.util.Log
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/**
+ * Manual singletons, shared by the car and the phone so both show the same conversation.
+ * Initialised in [Talk2AiApp.onCreate].
+ */
+object AppGraph {
+    private lateinit var app: Context
+    lateinit var settings: TalkSettings
+        private set
+    lateinit var usage: ApiUsageStore
+        private set
+    lateinit var engine: TalkEngine
+        private set
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        settings = TalkSettings(app)
+        usage = ApiUsageStore(app)
+        val language = { settings.language.value.label }
+        val claude = ClaudeAssistant(
+            apiKey = { settings.apiKey(Provider.CLAUDE) },
+            model = { settings.model(Provider.CLAUDE) },
+            languageName = language,
+            webSearch = settings.webSearch::value,
+            onError = { e -> Log.w(TAG, "Claude call failed: ${causes(e)}") },
+        )
+        val api = JsonApi()
+        fun http(protocol: Protocol) = HttpAssistant(
+            protocol = protocol,
+            apiKey = { settings.apiKey(protocol.provider) },
+            model = { settings.model(protocol.provider) },
+            languageName = language,
+            webSearch = settings.webSearch::value,
+            api = api,
+            onError = { Log.w(TAG, "Call failed: $it") },
+        )
+        val routed = RoutingAssistant(
+            provider = settings.provider::value,
+            assistants = mapOf(
+                Provider.CLAUDE to claude,
+                Provider.CHATGPT to http(OpenAiProtocol),
+                Provider.GEMINI to http(GeminiProtocol),
+            ),
+        )
+        val assistant = LimitedAssistant(UsageRecordingAssistant(TracingAssistant(routed), usage::add), ::limitMessage)
+        val scope = MainScope()
+        engine = TalkEngine(
+            scope = scope,
+            assistant = assistant,
+            voice = Speaker(app) { settings.language.value.locale },
+            focus = AudioFocus(app),
+            followUp = settings.followUp::value,
+        )
+        // Each step of the conversation, for logcat; never the words.
+        scope.launch {
+            engine.state.map { "${it.phase}${if (it.followUp) " (follow-up)" else ""} ${it.message ?: ""}" }
+                .distinctUntilChanged()
+                .collect { Log.d(TAG, it.trim()) }
+        }
+    }
+
+    /** Listens on [input] in the chosen speech language. */
+    fun listener(input: AudioInput, onDevice: () -> Boolean = { true }) =
+        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice)
+
+    private const val TAG = "Talk2AI"
+
+    /** Exception types and messages down the cause chain. SDK errors carry no request content. */
+    private fun causes(e: Throwable): String =
+        generateSequence(e) { it.cause }.take(MAX_CAUSES).joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+
+    private const val MAX_CAUSES = 4
+
+    /** Why no assistant can be asked right now (the monthly limit), or null. */
+    fun limitMessage(): String? = usage.usage.value.limitMessage(settings.monthlyLimitUsd.value, usage.month())
+}
