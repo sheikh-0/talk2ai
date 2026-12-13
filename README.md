@@ -1,6 +1,6 @@
 # Talk2AI
 
-Talk to Claude while driving. Open Talk2AI on the Android Auto screen, tap the mic, ask anything, and hear the answer through the car speakers. With **Keep the conversation going** on, it listens again for a few seconds after each answer, so you can follow up without touching the screen.
+Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Auto screen, tap the mic, ask anything, and hear the answer through the car speakers. With **Keep the conversation going** on, it listens again for a few seconds after each answer, so you can follow up without touching the screen.
 
 ## How it works
 
@@ -30,7 +30,7 @@ One-time setup in the Play Console:
 1. **Create app**: name Talk2AI, app, free.
 2. **Test and release → Setup → Advanced settings → Form factors**: add **Android Auto** and accept its terms.
 3. **Testing → Internal testing → Testers**: pick the same email list as Car-a-oki.
-4. **App content**: the microphone permission means Play wants a **privacy policy** URL, and a **Data safety** form (audio is processed on the device; the recognized text is sent to the chosen AI provider to answer, not stored by the app; API keys stay on the phone).
+4. **App content**: the microphone permission means Play wants a **privacy policy** URL: use https://github.com/sheikh-0/talk2ai/blob/main/PRIVACY.md. The **Data safety** form should match it: audio is turned into text by Android's recognizer (on the phone when supported) and not kept; the recognized text is sent to the chosen AI provider to answer, encrypted in transit, and not stored by the app; API keys stay on the phone; no analytics.
 
 Each release:
 1. Raise `versionCode` in `app/build.gradle.kts`, then `./gradlew bundleRelease`.
@@ -38,6 +38,8 @@ Each release:
 3. **Internal testing → Create new release**: upload `app/build/outputs/bundle/release/app-release.aab` (first time: accept Play App Signing), optionally `app/build/outputs/mapping/release/mapping.txt`, then **Save and publish**.
 4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. Remove adb copies first (`adb uninstall app.talk2ai`); the API key has to be entered again in the Play copy.
 5. Reconnect the phone to the car; if Talk2AI isn't in the launcher, tick it under Android Auto settings → **Customize launcher**.
+
+The Play Store icon (512 × 512) is `play/icon-512.png`.
 
 ## Known limits
 
@@ -50,3 +52,5 @@ Each release:
 ## Development
 
 See `CLAUDE.md`.
+
+Privacy policy: [PRIVACY.md](PRIVACY.md).

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings and spending totals are backed up; the Anthropic API key (secrets.xml) never
+<!-- Settings and spending totals are backed up; the API keys (secrets.xml) never
      leaves the phone. Conversations are never stored. -->
 <data-extraction-rules>
     <cloud-backup>
