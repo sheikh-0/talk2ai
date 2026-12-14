@@ -6,19 +6,30 @@ Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Aut
 
 - The car's microphone (or the phone's, from the phone app) feeds Google's **on-device** speech recognizer.
 - What you said goes to the assistant you picked in the phone app, with your own API key for it: **Claude** (Anthropic), **ChatGPT** (OpenAI) or **Gemini** (Google AI Studio). Each offers three models, from strongest to cheapest. An optional monthly spending limit covers all of them together.
+- **Dot** (your ChatGPT dot) works differently: there's no API for dots, so Talk2AI messages your dot in Slack, as you, and reads its messages out as they arrive. Dot keeps its own memory and runs on your ChatGPT plan; nothing is billed through Talk2AI. Setup below.
 - **Web search** (on by default) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
 - The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German).
 - The conversation is remembered until you tap **New conversation**.
 
-Nothing is stored on a server except what Anthropic receives for each answer. Speech recognition and the reading voice run on the phone.
+Nothing is stored on a server except what the chosen provider receives for each answer (for Dot: Slack and OpenAI). Speech recognition and the reading voice run on the phone.
 
 ## Setup
 
 1. Install from the Play internal testing track (a real car only lists Play-installed Car App Library apps).
-2. Open Talk2AI on the phone, allow the microphone, and paste an Anthropic API key from console.anthropic.com.
+2. Open Talk2AI on the phone, allow the microphone, pick the assistant and paste its key (Anthropic: console.anthropic.com, OpenAI: platform.openai.com, Google: aistudio.google.com; Dot: see below).
 3. Optional: pick the model, a monthly limit, the language, and the voice (Android's text-to-speech settings).
 
 If recognition says the language is downloading, give it a minute on Wi-Fi.
+
+### Dot via Slack
+
+1. Use a Slack workspace of your own (a free one is fine), not a work one: the token can read your direct messages there.
+2. Connect your dot to that workspace from the dot's settings in ChatGPT, then open a direct message with it in Slack and say hello.
+3. At api.slack.com/apps: **Create New App** → **From scratch**, name it Talk2AI, pick that workspace.
+4. **OAuth & Permissions** → **User Token Scopes**: add `chat:write`, `im:history`, `im:read`, `users:read`. Then **Install to Workspace** and allow.
+5. Copy the **User OAuth Token** (starts with `xoxp-`) into Talk2AI → Assistant → Dot.
+
+Talk2AI finds the direct message with a bot whose name contains "dot". It sends only your newest question (Dot remembers the rest). Dot often answers in steps ("One sec, checking…", then the answer); each message is read out as it arrives, and Talk2AI waits a little longer after a short one. An answer that comes after it stopped waiting is read at the start of your next question.
 
 ## Install for a real car: Play internal testing
 

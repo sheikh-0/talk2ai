@@ -95,6 +95,16 @@ class TalkEngineTest {
     }
 
     @Test
+    fun `an answer the assistant already read out is kept but not said again`() = runTest {
+        val h = harness(Reply.Done("Sunny, 16 degrees.", spoken = true))
+        h.engine.start(FakeListener(Heard.Speech("Weather tomorrow?")))
+        advanceUntilIdle()
+
+        assertTrue(h.voice.said.isEmpty())
+        assertEquals(listOf(Turn.user("Weather tomorrow?"), Turn.assistant("Sunny, 16 degrees.")), h.engine.state.value.transcript)
+    }
+
+    @Test
     fun `with follow-up on it listens again and ends quietly on silence`() = runTest {
         val h = harness(Reply.Done("Paris."), Reply.Done("About two million."), followUp = true)
         val listener = FakeListener(Heard.Speech("Capital of France?"), Heard.Speech("How many people?"), Heard.Silence)

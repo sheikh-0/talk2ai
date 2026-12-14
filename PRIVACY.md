@@ -1,9 +1,10 @@
 # Talk2AI privacy policy
 
-Effective 13 December 2026.
+Effective 14 December 2026.
 
 Talk2AI is a voice assistant for Android Auto. You talk to it in the car and it reads out an answer
-from the AI assistant you chose: Claude (Anthropic), ChatGPT (OpenAI) or Gemini (Google). This
+from the AI assistant you chose: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google), or your
+ChatGPT dot, reached through Slack. This
 policy explains what the app does with your data. The short version: the app has no server of its
 own, collects no analytics, and keeps no record of your conversations.
 
@@ -21,10 +22,16 @@ comes back as text and is read out by the phone's text-to-speech engine. The con
 only in memory, so it can be continued, and is gone when you start a new one or the app stops. It is
 never written to storage.
 
+**Dot through Slack.** If you choose Dot, the recognized text of your question is posted as a direct
+message to your dot in your Slack workspace, as you, using a Slack user token you create. The app
+reads that direct-message conversation to find Dot's answers and reads them out. It only reads the
+conversation with your dot (and the names of the people you have direct messages with, to find it),
+and stores nothing from Slack.
+
 **Web search.** When "Search the web" is on, the provider you picked may search the web to answer.
 The search is run by that provider, not by the app.
 
-**Your API key.** You enter your own API key for each provider. Each key is stored only on the phone,
+**Your API key.** You enter your own API key for each provider (for Dot, a Slack user token). Each key is stored only on the phone,
 in the app's private storage, and is excluded from Android backup and device transfer. It is sent
 only to the provider it belongs to, to authenticate requests.
 
@@ -39,6 +46,9 @@ included in your Android backup. They contain no conversation content.
   [Anthropic](https://www.anthropic.com/legal/privacy),
   [OpenAI](https://openai.com/policies/privacy-policy/),
   [Google](https://policies.google.com/privacy).
+- **Slack**, if you choose Dot: your questions become messages in your Slack workspace, which your
+  dot (OpenAI) reads and answers there, under [Slack's privacy policy](https://slack.com/trust/privacy/privacy-policy)
+  and your agreement with OpenAI.
 - **Android's speech recognition service**, as described above, when on-device recognition isn't
   available.
 

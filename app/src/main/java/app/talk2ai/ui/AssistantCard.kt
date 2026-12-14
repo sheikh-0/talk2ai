@@ -49,29 +49,39 @@ import java.util.Locale
 fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
     SectionCard(title = "Assistant", icon = R.drawable.ic_key) {
         Choice(Provider.entries, ui.provider, { it.label }, actions.onSelectProvider)
-        Caption(
-            "Answers come from ${ui.provider.label}, with your ${ui.provider.company} API key (${ui.provider.keySite}). " +
-                "Speech recognition and the reading voice run on the phone at no cost.",
-        )
+        Caption(providerCaption(ui.provider))
         key(ui.provider) { ApiKeyField(ui.provider, ui.keyHint, actions.onSaveApiKey) }
-        if (ui.keyHint != null) {
+        // Dot has no models, no search switch and nothing billed per answer.
+        if (ui.provider.metered) {
+            if (ui.keyHint != null) {
+                HorizontalDivider()
+                ModelPicker(ui.model, actions.onSelectModel)
+            }
             HorizontalDivider()
-            ModelPicker(ui.model, actions.onSelectModel)
+            SwitchRow(
+                title = "Search the web",
+                caption = "For weather, traffic, news and other live questions. The assistant searches only when it " +
+                    "needs to. A searching answer takes longer (often 10 to 20 seconds) and costs about " +
+                    "${formatCents(ui.model.searchExchangeUsd)} with ${ui.model.shortLabel}, mostly for reading the results.",
+                checked = ui.webSearch,
+                onChange = actions.onWebSearch,
+            )
+            HorizontalDivider()
+            LimitPicker(ui.monthlyLimitUsd, actions.onSelectLimit)
+            HorizontalDivider()
+            Spending(ui.usage, ui.month, ui.monthlyLimitUsd, actions.onResetUsage)
         }
-        HorizontalDivider()
-        SwitchRow(
-            title = "Search the web",
-            caption = "For weather, traffic, news and other live questions. The assistant searches only when it " +
-                "needs to. A searching answer takes longer (often 10 to 20 seconds) and costs about " +
-                "${formatCents(ui.model.searchExchangeUsd)} with ${ui.model.shortLabel}, mostly for reading the results.",
-            checked = ui.webSearch,
-            onChange = actions.onWebSearch,
-        )
-        HorizontalDivider()
-        LimitPicker(ui.monthlyLimitUsd, actions.onSelectLimit)
-        HorizontalDivider()
-        Spending(ui.usage, ui.month, ui.monthlyLimitUsd, actions.onResetUsage)
     }
+}
+
+private fun providerCaption(provider: Provider): String = when (provider) {
+    Provider.DOT ->
+        "Talks to your ChatGPT dot by direct message in Slack, as you. Needs a Slack user token from your own app " +
+            "at ${provider.keySite}, with the scopes chat:write, im:history, im:read and users:read, and a direct " +
+            "message with your dot in that workspace. Dot's messages are read out as they arrive."
+    else ->
+        "Answers come from ${provider.label}, with your ${provider.company} ${provider.keyName} (${provider.keySite}). " +
+            "Speech recognition and the reading voice run on the phone at no cost."
 }
 
 @Composable
@@ -93,7 +103,7 @@ private fun ApiKeyField(provider: Provider, hint: String?, onSave: (Provider, St
     if (hint != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("${provider.company} API key saved", style = MaterialTheme.typography.titleSmall)
+                Text("${provider.company} ${provider.keyName} saved", style = MaterialTheme.typography.titleSmall)
                 Caption("Ends in $hint")
             }
             TextButton(onClick = { onSave(provider, null) }) { Text("Remove") }
@@ -105,7 +115,7 @@ private fun ApiKeyField(provider: Provider, hint: String?, onSave: (Provider, St
         value = draft,
         onValueChange = { draft = it },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("${provider.company} API key") },
+        label = { Text("${provider.company} ${provider.keyName}") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -116,7 +126,7 @@ private fun ApiKeyField(provider: Provider, hint: String?, onSave: (Provider, St
             draft = ""
         },
         enabled = draft.isNotBlank(),
-    ) { Text("Save key") }
+    ) { Text(if (provider.keyName == "API key") "Save key" else "Save token") }
 }
 
 @Composable

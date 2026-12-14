@@ -12,6 +12,7 @@ import app.talk2ai.assistant.http.OpenAiProtocol
 import app.talk2ai.assistant.http.Protocol
 import app.talk2ai.assistant.LimitedAssistant
 import app.talk2ai.assistant.UsageRecordingAssistant
+import app.talk2ai.assistant.slack.SlackDotAssistant
 import app.talk2ai.settings.TalkSettings
 import app.talk2ai.talk.TalkEngine
 import app.talk2ai.voice.AudioFocus
@@ -59,20 +60,30 @@ object AppGraph {
             api = api,
             onError = { Log.w(TAG, "Call failed: $it") },
         )
+        val voice = Speaker(app) { settings.language.value.locale }
+        val dot = SlackDotAssistant(
+            token = { settings.apiKey(Provider.DOT) },
+            api = api,
+            announce = voice::say,
+            onError = { Log.w(TAG, "Dot: $it") },
+        )
         val routed = RoutingAssistant(
             provider = settings.provider::value,
             assistants = mapOf(
                 Provider.CLAUDE to claude,
                 Provider.CHATGPT to http(OpenAiProtocol),
                 Provider.GEMINI to http(GeminiProtocol),
+                Provider.DOT to dot,
             ),
         )
-        val assistant = LimitedAssistant(UsageRecordingAssistant(TracingAssistant(routed), usage::add), ::limitMessage)
+        // The monthly limit covers the metered providers; Dot runs on the user's ChatGPT plan.
+        val blocked = { if (settings.provider.value.metered) limitMessage() else null }
+        val assistant = LimitedAssistant(UsageRecordingAssistant(TracingAssistant(routed), usage::add), blocked)
         val scope = MainScope()
         engine = TalkEngine(
             scope = scope,
             assistant = assistant,
-            voice = Speaker(app) { settings.language.value.locale },
+            voice = voice,
             focus = AudioFocus(app),
             followUp = settings.followUp::value,
         )

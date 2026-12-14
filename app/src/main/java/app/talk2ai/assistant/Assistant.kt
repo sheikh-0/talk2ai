@@ -16,7 +16,8 @@ data class TokenUsage(val inputTokens: Long, val outputTokens: Long, val model: 
 }
 
 sealed interface Reply {
-    data class Done(val text: String, val usage: TokenUsage? = null) : Reply
+    /** [spoken]: the assistant already read [text] out as it arrived (Dot's messages), so don't say it again. */
+    data class Done(val text: String, val usage: TokenUsage? = null, val spoken: Boolean = false) : Reply
 
     /** [message] is short enough to show on the car screen and to be read out. */
     data class Failed(val message: String) : Reply
@@ -44,7 +45,7 @@ class RoutingAssistant(private val provider: () -> Provider, private val assista
     override suspend fun reply(history: List<Turn>): Reply {
         val assistant = assistants[provider()] ?: return Reply.Failed("${provider().label} isn't available")
         return when (val reply = assistant.reply(history)) {
-            is Reply.Done -> PlainText.clean(reply.text).takeIf(String::isNotEmpty)
+            is Reply.Done -> (if (reply.spoken) reply.text else PlainText.clean(reply.text)).takeIf(String::isNotEmpty)
                 ?.let { reply.copy(text = it) } ?: Reply.Failed("${provider().label} gave no answer")
             is Reply.Failed -> reply
         }

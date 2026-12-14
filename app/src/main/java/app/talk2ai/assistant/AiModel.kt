@@ -1,7 +1,7 @@
 package app.talk2ai.assistant
 
 /**
- * The models offered on the phone, three per provider, with list prices for the cost estimate
+ * The models offered on the phone, three per metered provider, with list prices for the cost estimate
  * (USD per million tokens and per web search, checked 2026-12 on each vendor's pricing page).
  * Gemini's first 5,000 searches a month are free; the estimate counts them anyway.
  */
@@ -26,6 +26,9 @@ enum class AiModel(
     GEMINI_CARBON(Provider.GEMINI, "gemini-4-carbon", "Gemini 4 Carbon", "Carbon", Tier.BEST, 4.0, 20.0, GEMINI_SEARCH),
     GEMINI_HYDROGEN(Provider.GEMINI, "gemini-4-hydrogen", "Gemini 4 Hydrogen", "Hydrogen", Tier.BALANCED, 1.5, 7.5, GEMINI_SEARCH),
     GEMINI_FLASH_LITE(Provider.GEMINI, "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "Flash-Lite", Tier.CHEAPEST, 0.25, 1.50, GEMINI_SEARCH),
+
+    /** Dot chooses its own model, on the user's ChatGPT plan: nothing to pick or price here. */
+    DOT(Provider.DOT, "dot", "Dot", "Dot", Tier.BEST, 0.0, 0.0, 0.0),
     ;
 
     enum class Tier { BEST, BALANCED, CHEAPEST }
@@ -56,6 +59,7 @@ enum class AiModel(
             Provider.CLAUDE -> CLAUDE_OPUS
             Provider.CHATGPT -> GPT_SOL
             Provider.GEMINI -> GEMINI_HYDROGEN
+            Provider.DOT -> DOT
         }
     }
 }

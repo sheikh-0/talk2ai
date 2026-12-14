@@ -82,7 +82,7 @@ class TalkEngine(
                 is Reply.Done -> {
                     history += Turn.assistant(reply.text)
                     show(TalkState.Phase.SPEAKING)
-                    voice.say(reply.text)
+                    if (!reply.spoken) voice.say(reply.text)
                 }
             }
             if (!followUp()) return null

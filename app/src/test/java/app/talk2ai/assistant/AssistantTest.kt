@@ -82,11 +82,14 @@ class AssistantWrappersTest {
             mapOf(
                 Provider.CLAUDE to Assistant { Reply.Done("From Claude") },
                 Provider.CHATGPT to Assistant { Reply.Done("**Sunny** today ([weather.com](https://weather.com/x)).") },
+                Provider.DOT to Assistant { Reply.Done("Already said *as is*", spoken = true) },
             ),
         )
         assertEquals(Reply.Done("From Claude"), router.reply(listOf(Turn.user("q"))))
         provider = Provider.CHATGPT
         assertEquals(Reply.Done("Sunny today."), router.reply(listOf(Turn.user("q"))))
+        provider = Provider.DOT
+        assertEquals(Reply.Done("Already said *as is*", spoken = true), router.reply(listOf(Turn.user("q"))))
         provider = Provider.GEMINI
         assertTrue(router.reply(listOf(Turn.user("q"))) is Reply.Failed)
     }

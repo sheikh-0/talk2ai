@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,7 +27,7 @@ data class JsonResponse(val status: Int, val body: JsonObject?) {
     }
 }
 
-/** POSTs JSON and reads JSON back. Cancelling the coroutine cancels the HTTP call. */
+/** Sends JSON or query parameters and reads JSON back. Cancelling the coroutine cancels the HTTP call. */
 class JsonApi(private val client: OkHttpClient = defaultClient()) {
 
     /** Throws [IOException] when the server can't be reached. */
@@ -35,6 +36,19 @@ class JsonApi(private val client: OkHttpClient = defaultClient()) {
             .url(url)
             .apply { headers.forEach { (name, value) -> header(name, value) } }
             .post(body.toString().toRequestBody(JSON))
+            .build()
+        return client.newCall(request).await().use { response ->
+            JsonResponse(response.code, parse(response.body.string()))
+        }
+    }
+
+    /** GET with query [params]; throws [IOException] when the server can't be reached. */
+    suspend fun get(url: String, headers: Map<String, String>, params: Map<String, String> = emptyMap()): JsonResponse {
+        val target = url.toHttpUrl().newBuilder().apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
+        val request = Request.Builder()
+            .url(target)
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
+            .get()
             .build()
         return client.newCall(request).await().use { response ->
             JsonResponse(response.code, parse(response.body.string()))

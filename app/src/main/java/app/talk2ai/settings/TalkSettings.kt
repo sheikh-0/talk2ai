@@ -122,6 +122,7 @@ class TalkSettings(context: Context) {
             Provider.CLAUDE -> "anthropic_api_key"
             Provider.CHATGPT -> "openai_api_key"
             Provider.GEMINI -> "gemini_api_key"
+            Provider.DOT -> "slack_user_token"
         }
     }
 }
