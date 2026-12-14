@@ -10,6 +10,8 @@ Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Aut
 - **Web search** (on by default) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
 - The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German).
 - The conversation is remembered until you tap **New conversation**.
+- **About you**: a note the assistant reads before every conversation (home and work addresses, languages, music), so "take me home" works.
+- Say **"over"** at the end to get an answer at once instead of waiting for a pause (switch in Voice).
 - **Actions**: "take me to …" starts the car's navigation app (Waze or Google Maps) on the car screen; "play …" plays in YouTube Music; "switch to Russian" changes the language, and "answer in English" keeps you speaking one language while answers come in another (also on the phone: **I speak** and **Answers in**). The assistant gets the car's current address, so it can resolve nearby places, and Portuguese addresses said in Russian or English.
 
 Nothing is stored on a server except what the chosen provider receives for each answer (for Dot: Slack and OpenAI). Speech recognition and the reading voice run on the phone.

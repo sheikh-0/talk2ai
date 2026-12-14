@@ -100,6 +100,28 @@ class TalkSettings(context: Context) {
         prefs.edit { if (language == null) remove(KEY_ANSWER_LANGUAGE) else putString(KEY_ANSWER_LANGUAGE, language.tag) }
     }
 
+    private val _endWord = MutableStateFlow(prefs.getBoolean(KEY_END_WORD, true))
+
+    /** Saying "over" ends the turn at once instead of after a pause. */
+    val endWord: StateFlow<Boolean> = _endWord.asStateFlow()
+
+    fun setEndWord(enabled: Boolean) {
+        _endWord.value = enabled
+        prefs.edit { putBoolean(KEY_END_WORD, enabled) }
+    }
+
+    // Personal (addresses), so it's kept with the keys, out of backups.
+    private val _profile = MutableStateFlow(secrets.getString(KEY_PROFILE, null).orEmpty())
+
+    /** What the user wants the assistant to know about them: places, languages, tastes. */
+    val profile: StateFlow<String> = _profile.asStateFlow()
+
+    fun setProfile(text: String) {
+        val clean = text.trim().take(PROFILE_MAX_CHARS)
+        _profile.value = clean
+        secrets.edit { if (clean.isEmpty()) remove(KEY_PROFILE) else putString(KEY_PROFILE, clean) }
+    }
+
     fun setShareLocation(enabled: Boolean) {
         _shareLocation.value = enabled
         prefs.edit { putBoolean(KEY_SHARE_LOCATION, enabled) }
@@ -138,6 +160,9 @@ class TalkSettings(context: Context) {
         private const val KEY_FOLLOW_UP = "follow_up"
         private const val KEY_SHARE_LOCATION = "share_location"
         private const val KEY_ANSWER_LANGUAGE = "answer_language"
+        private const val KEY_END_WORD = "end_word"
+        private const val KEY_PROFILE = "profile"
+        const val PROFILE_MAX_CHARS = 4_000
         private const val HINT_CHARS = 4
         private const val NO_LIMIT = 0
 

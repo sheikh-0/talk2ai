@@ -12,7 +12,14 @@ class PhoneActionRunner(
     private val music: MusicPlayer,
     private val search: YouTubeMusicSearch,
 ) : ActionRunner {
-    override suspend fun run(action: AssistantAction): String? = when (action) {
+    override suspend fun run(action: AssistantAction): String? {
+        val problem = perform(action)
+        // The action's kind and outcome only: never the destination or the song.
+        Log.d(TAG, "Action ${action.javaClass.simpleName}: ${problem ?: "done"}")
+        return problem
+    }
+
+    private suspend fun perform(action: AssistantAction): String? = when (action) {
         is AssistantAction.Navigate -> navigator.navigate(action.destination)
         is AssistantAction.PlayMusic -> {
             val song = search.find(action.query)

@@ -25,6 +25,8 @@ data class PhoneUi(
     val locationAllowed: Boolean = false,
     /** null: answers come in the language the user speaks. */
     val answerLanguage: SpeechLanguage? = null,
+    val endWord: Boolean = true,
+    val profile: String = "",
 ) {
     val model: AiModel get() = models.getValue(provider)
     val keyHint: String? get() = keyHints[provider]
@@ -48,4 +50,6 @@ class PhoneActions(
     val onShareLocation: (Boolean) -> Unit = {},
     val onAllowLocation: () -> Unit = {},
     val onSelectAnswerLanguage: (SpeechLanguage?) -> Unit = {},
+    val onEndWord: (Boolean) -> Unit = {},
+    val onSaveProfile: (String) -> Unit = {},
 )

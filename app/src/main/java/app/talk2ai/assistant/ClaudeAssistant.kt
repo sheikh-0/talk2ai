@@ -38,6 +38,8 @@ class ClaudeAssistant(
     private val webSearch: () -> Boolean,
     /** English name of the language to always answer in; null: the language the user speaks. */
     private val answerLanguageName: () -> String? = { null },
+    /** What the user told the app about themselves, and how they end a turn. */
+    private val about: AssistantPrompt.About = AssistantPrompt.About(),
     /** Where the car is, for the prompt; null when unknown or not shared. */
     private val place: suspend () -> String? = { null },
     private val today: () -> LocalDate = LocalDate::now,
@@ -128,7 +130,7 @@ class ClaudeAssistant(
         MessageCreateParams.builder()
             .model(model.id)
             .maxTokens(MAX_TOKENS)
-            .system(AssistantPrompt.system(today(), languageName(), search, place, answerLanguageName()))
+            .system(AssistantPrompt.system(today(), languageName(), search, place, answerLanguageName(), about.profile(), about.endWord()))
             // Low effort: a spoken answer should start quickly.
             .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
             .apply {

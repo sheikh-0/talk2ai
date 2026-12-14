@@ -57,6 +57,7 @@ fun MainScreen(ui: PhoneUi, actions: PhoneActions) {
             Caption("In the car, open Talk2AI and tap the big circle. You can also try it here on the phone.")
             TalkCard(ui, actions)
             AssistantCard(ui, actions)
+            AboutCard(ui.profile, actions.onSaveProfile)
             ActionsCard(ui, actions)
             VoiceCard(ui, actions)
         }
@@ -145,6 +146,14 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
             selected = ui.answerLanguage,
             label = { it?.label ?: "Same as I speak" },
             onSelect = actions.onSelectAnswerLanguage,
+        )
+        HorizontalDivider()
+        SwitchRow(
+            title = "Say \"over\" to finish",
+            caption = "End what you say with \"over\" (or \"приём\", \"câmbio\") and the assistant answers at once, " +
+                "without waiting for a pause.",
+            checked = ui.endWord,
+            onChange = actions.onEndWord,
         )
         HorizontalDivider()
         SwitchRow(

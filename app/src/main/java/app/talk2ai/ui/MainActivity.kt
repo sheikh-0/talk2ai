@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
             onAllowSlackReplies = ::openNotificationAccess,
             onShareLocation = settings::setShareLocation,
             onSelectAnswerLanguage = settings::setAnswerLanguage,
+            onEndWord = settings::setEndWord,
+            onSaveProfile = settings::setProfile,
             onAllowLocation = {
                 askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             },
@@ -85,9 +87,11 @@ class MainActivity : ComponentActivity() {
             val shareLocation by settings.shareLocation.collectAsStateWithLifecycle()
             val location by locationAllowed.collectAsStateWithLifecycle()
             val answerLanguage by settings.answerLanguage.collectAsStateWithLifecycle()
+            val endWord by settings.endWord.collectAsStateWithLifecycle()
+            val profile by settings.profile.collectAsStateWithLifecycle()
             val ui = PhoneUi(
                 talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
-                shareLocation, location, answerLanguage,
+                shareLocation, location, answerLanguage, endWord, profile,
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }

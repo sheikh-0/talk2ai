@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.car.app.CarContext
 import app.talk2ai.actions.MusicPlayer
+import app.talk2ai.assistant.AssistantPrompt
 import app.talk2ai.actions.Navigator
 import app.talk2ai.actions.PhoneActionRunner
 import app.talk2ai.actions.YouTubeMusicSearch
@@ -58,6 +59,7 @@ object AppGraph {
         usage = ApiUsageStore(app)
         val language = { settings.language.value.label }
         val answerLanguage = { settings.answerLanguage.value?.label }
+        val about = AssistantPrompt.About(profile = { settings.profile.value }, endWord = { settings.endWord.value })
         location = PhoneLocation(app)
         val place: suspend () -> String? = { if (settings.shareLocation.value) location.describe() else null }
         val claude = ClaudeAssistant(
@@ -66,6 +68,7 @@ object AppGraph {
             languageName = language,
             webSearch = settings.webSearch::value,
             answerLanguageName = answerLanguage,
+            about = about,
             place = place,
             onError = { e -> Log.w(TAG, "Claude call failed: ${causes(e)}") },
         )
@@ -77,6 +80,7 @@ object AppGraph {
             languageName = language,
             webSearch = settings.webSearch::value,
             answerLanguageName = answerLanguage,
+            about = about,
             place = place,
             api = api,
             onError = { Log.w(TAG, "Call failed: $it") },
@@ -125,7 +129,7 @@ object AppGraph {
 
     /** Listens on [input] in the chosen speech language. */
     fun listener(input: AudioInput, onDevice: () -> Boolean = { true }) =
-        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice)
+        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value)
 
     private const val TAG = "Talk2AI"
 

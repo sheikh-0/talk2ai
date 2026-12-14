@@ -68,4 +68,15 @@ class AssistantToolsTest {
         assertTrue("always reply in English" in AssistantPrompt.system(day, "Russian", false, answerLanguageName = "English"))
         assertTrue("reply in the language the user speaks" in AssistantPrompt.system(day, "Russian", false))
     }
+
+    @Test
+    fun `the user's profile and the end word go into the prompt only when there are any`() {
+        val day = LocalDate.of(2026, 12, 14)
+        val with = AssistantPrompt.system(day, "Russian", false, profile = "Home: Rua X 1, Cascais", endWord = true)
+        assertTrue("<about_user>\nHome: Rua X 1, Cascais\n</about_user>" in with)
+        assertTrue("\"home\"" in with)
+        assertTrue("\"over\"" in with)
+        val without = AssistantPrompt.system(day, "Russian", false, profile = "  ")
+        assertTrue("about_user" !in without && "radio word" !in without)
+    }
 }

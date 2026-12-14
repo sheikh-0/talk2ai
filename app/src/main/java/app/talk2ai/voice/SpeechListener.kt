@@ -42,6 +42,8 @@ class SpeechListener(
      * on screen (in the car); the default online recognizer refuses then (error 9).
      */
     private val onDevice: () -> Boolean = { true },
+    /** Whether saying "over" ends the turn at once. */
+    private val endWord: () -> Boolean = { false },
 ) : Listener {
 
     override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard = coroutineScope {
@@ -57,7 +59,7 @@ class SpeechListener(
         val result = CompletableDeferred<Heard>()
         var recognizer: SpeechRecognizer? = null
         val intent = intent(readSide)
-        val callbacks = Callbacks(result, onPartial)
+        val callbacks = Callbacks(result, onPartial, endWord())
         try {
             recognizer = withContext(Dispatchers.Main) {
                 create().apply {
@@ -148,6 +150,8 @@ class SpeechListener(
     private class Callbacks(
         private val result: CompletableDeferred<Heard>,
         private val onPartial: (String) -> Unit,
+        /** Finish as soon as the user says "over" (see [EndWord]). */
+        private val endWord: Boolean,
     ) : RecognitionListener {
         private val segments = mutableListOf<String>()
         private var lastPartial: String? = null
@@ -162,7 +166,19 @@ class SpeechListener(
             finish(null)
         }
 
+        /** The user said "over": finish unless more words follow at once ("over the bridge"). */
+        private val overDone = Runnable {
+            Log.d(TAG, "End word: done")
+            finish(null)
+        }
+
         fun finishWithWhatWasHeard() = finish(null)
+
+        /** Watches for the end word in everything recognized so far. */
+        private fun checkEndWord(text: String) {
+            main.removeCallbacks(overDone)
+            if (endWord && EndWord.endsWith(text)) main.postDelayed(overDone, END_WORD_GRACE_MS)
+        }
 
         override fun onResults(results: Bundle?) {
             val text = firstText(results)
@@ -178,6 +194,7 @@ class SpeechListener(
             if (segments.isNotEmpty()) {
                 main.removeCallbacks(pauseDone)
                 main.postDelayed(pauseDone, PAUSE_DONE_MS)
+                checkEndWord(segments.joinToString(" "))
             }
         }
 
@@ -190,12 +207,15 @@ class SpeechListener(
             val text = firstText(partialResults)?.takeIf(String::isNotBlank) ?: return
             main.removeCallbacks(pauseDone) // still talking
             lastPartial = text
-            onPartial((segments + text).joinToString(" "))
+            val sofar = (segments + text).joinToString(" ")
+            onPartial(sofar)
+            checkEndWord(sofar)
         }
 
         /** The final text, else what was recognized along the way: the final result can come back empty. */
         private fun finish(text: String?) {
             main.removeCallbacks(pauseDone)
+            main.removeCallbacks(overDone)
             val heard = text?.takeIf(String::isNotBlank)
                 ?: (segments + listOfNotNull(lastPartial)).joinToString(" ").takeIf(String::isNotBlank)
             result.complete(if (heard == null) Heard.Silence else Heard.Speech(heard))
@@ -203,6 +223,7 @@ class SpeechListener(
 
         override fun onError(error: Int) {
             main.removeCallbacks(pauseDone)
+            main.removeCallbacks(overDone)
             Log.d(TAG, "Recognizer error $error")
             result.complete(heardFor(error))
         }
@@ -232,6 +253,7 @@ class SpeechListener(
         private const val FOLLOW_UP_TIMEOUT_MS = 7_000L
         private const val OVERALL_TIMEOUT_MS = 60_000L
         private const val PAUSE_DONE_MS = 1_500L
+        private const val END_WORD_GRACE_MS = 400L
         private val LANGUAGE_MISSING = Heard.Failed("Downloading speech recognition for this language. Try again in a minute")
 
         /** What a recognizer error means for the conversation. */

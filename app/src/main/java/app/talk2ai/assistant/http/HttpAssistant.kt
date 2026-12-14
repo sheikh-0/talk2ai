@@ -43,6 +43,8 @@ class HttpAssistant(
     private val webSearch: () -> Boolean,
     /** English name of the language to always answer in; null: the language the user speaks. */
     private val answerLanguageName: () -> String? = { null },
+    /** What the user told the app about themselves, and how they end a turn. */
+    private val about: AssistantPrompt.About = AssistantPrompt.About(),
     /** Where the car is, for the prompt; null when unknown or not shared. */
     private val place: suspend () -> String? = { null },
     private val today: () -> LocalDate = LocalDate::now,
@@ -58,7 +60,7 @@ class HttpAssistant(
         if (turns.isEmpty()) return Reply.Failed("Nothing to answer")
         val model = model()
         val search = webSearch()
-        val system = AssistantPrompt.system(today(), languageName(), search, place(), answerLanguageName())
+        val system = AssistantPrompt.system(today(), languageName(), search, place(), answerLanguageName(), about.profile(), about.endWord())
         var body = protocol.body(system, turns, model, search)
 
         var attempt = 0

@@ -7,6 +7,9 @@ import java.util.Locale
 /** What the assistant is told about the setting, and which part of the conversation it is sent. */
 object AssistantPrompt {
 
+    /** The user's own words about themselves, and whether they end turns with "over". */
+    class About(val profile: () -> String = { "" }, val endWord: () -> Boolean = { false })
+
     /** [place]: where the car is, as an address with coordinates; null when unknown or not shared. */
     fun system(
         today: LocalDate,
@@ -15,6 +18,9 @@ object AssistantPrompt {
         place: String? = null,
         /** English name of the language to always answer in; null: the language the user speaks. */
         answerLanguageName: String? = null,
+        /** What the user wrote about themselves on the phone; blank: nothing. */
+        profile: String = "",
+        endWord: Boolean = false,
     ): String = """
         You are a voice assistant that the user talks to while driving. Your replies are read aloud
         through the car's speakers by text-to-speech, and the user's words reach you through speech
@@ -28,12 +34,14 @@ object AssistantPrompt {
             "always reply in $it, whatever language the user speaks, because the answer is read aloud by a $it voice."
         } ?: "reply in the language the user speaks."}
         Recognition can mishear words: if a request is unclear, go with the most sensible reading, or
-        ask one short question.
+        ask one short question.${if (endWord) " $END_WORD" else ""}
 
         The user is driving. Never suggest reading or looking at the phone or screen. You cannot see
         the road or the screen.
 
         ${place?.let { "The car is now at: $it. Use it for anything local: directions, nearby places, weather, times." } ?: NO_PLACE}
+
+        ${profile.takeIf(String::isNotBlank)?.let { "$PROFILE\n<about_user>\n$it\n</about_user>" } ?: ""}
 
         $ACTIONS
 
@@ -66,6 +74,13 @@ object AssistantPrompt {
         "the car unless the user says otherwise, and give navigate its proper local spelling with house number " +
         "and town. Search the web for a business or place name when you need its address. If the place is " +
         "ambiguous, ask one short question first."
+
+    private const val PROFILE = "The user wrote this about themselves. Use it quietly: for \"home\", \"work\", " +
+        "\"school\" and other named places use the addresses given here, and follow their languages and " +
+        "tastes. Don't recite it back."
+
+    private const val END_WORD = "The user may end a turn with a radio word such as \"over\" or \"приём\"; it " +
+        "only marks the end of the turn, so ignore it."
 
     private const val NO_SEARCH = "You have no live data such as traffic, weather or news: when a question " +
         "needs it, say so briefly instead of guessing."

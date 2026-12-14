@@ -15,8 +15,8 @@ android {
         // which is how speech from the car's microphone reaches it.
         minSdk = 33
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
 
     packaging {

@@ -21,6 +21,7 @@ class Navigator(private val context: Context, private val car: () -> CarContext?
     suspend fun navigate(destination: String): String? = withContext(Dispatchers.Main) {
         val uri = ("geo:0,0?q=" + Uri.encode(destination)).toUri()
         val carContext = car()
+        if (carContext == null) Log.d(TAG, "Navigation: no car session, using the phone")
         try {
             if (carContext != null) {
                 carContext.startCarApp(Intent(CarContext.ACTION_NAVIGATE, uri))

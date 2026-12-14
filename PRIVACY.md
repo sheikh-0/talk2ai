@@ -37,6 +37,10 @@ position: the street address Android's geocoder gives for it, and the coordinate
 assistant find nearby places and addresses. The app doesn't store or log the location. Turn the
 switch off, or deny the permission, and no location is sent.
 
+**About you.** If you write something in "About you" (for example your home address or the music you
+like), it is stored only on the phone, outside backups, and sent to the AI provider you chose with
+each question, so the assistant can use it. Clear the text to stop sending it.
+
 **Actions.** When you ask for navigation, the destination is handed to your navigation app (Waze or
 Google Maps). When you ask for music, the app sends the search words, and nothing else, to YouTube
 Music's search to find the song, then asks the YouTube Music app on the phone to play it. Controlling
