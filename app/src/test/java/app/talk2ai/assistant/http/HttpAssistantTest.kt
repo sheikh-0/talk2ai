@@ -1,6 +1,8 @@
 package app.talk2ai.assistant.http
 
 import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.AssistantAction
+import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.TokenUsage
 import app.talk2ai.assistant.Turn
@@ -46,7 +48,7 @@ private class Canned(vararg responses: Pair<Int, String>) : Interceptor {
 private val CONVERSATION = listOf(Turn.user("Weather in Haifa?"), Turn.assistant("Sunny, 24."), Turn.user("And tomorrow?"))
 
 private fun assistant(protocol: app.talk2ai.assistant.http.Protocol, canned: Canned, model: AiModel, search: Boolean = true, key: String? = "test-key") =
-    HttpAssistant(protocol, { key }, { model }, { "English" }, { search }, { LocalDate.of(2026, 12, 13) }, canned.api(), retryDelayMs = 0)
+    HttpAssistant(protocol, { key }, { model }, { "English" }, { search }, today = { LocalDate.of(2026, 12, 13) }, api = canned.api(), retryDelayMs = 0)
 
 class OpenAiTest {
 
@@ -71,16 +73,38 @@ class OpenAiTest {
         assertTrue(""""model":"gpt-6-luna"""" in body)
         assertTrue(""""input":[{"role":"user","content":"Weather in Haifa?"},{"role":"assistant","content":"Sunny, 24."},{"role":"user","content":"And tomorrow?"}]""" in body)
         assertTrue(""""reasoning":{"effort":"low"}""" in body)
-        assertTrue(""""tools":[{"type":"web_search"}]""" in body)
+        assertTrue("""{"type":"web_search"}""" in body)
+        assertTrue(""""type":"function","name":"navigate"""" in body)
         assertTrue(""""store":false""" in body)
         assertTrue("instructions" in body)
     }
 
     @Test
-    fun `without web search no tool is sent`() = runTest {
+    fun `without web search only the app's own tools are sent`() = runTest {
         val canned = Canned(200 to answer)
         assistant(OpenAiProtocol, canned, AiModel.GPT_SOL, search = false).reply(CONVERSATION)
-        assertFalse("tools" in canned.bodies.single().toString())
+        val body = canned.bodies.single().toString()
+        assertFalse("web_search" in body)
+        assertTrue(""""name":"play_music"""" in body)
+    }
+
+    @Test
+    fun `a tool call becomes an action, with or without words`() = runTest {
+        val withWords = """{"status":"completed","output":[
+            {"type":"message","content":[{"type":"output_text","text":"Поехали."}]},
+            {"type":"function_call","call_id":"c1","name":"navigate","arguments":"{\"destination\":\"Rua Augusta 100, Lisboa\"}"}],
+            "usage":{"input_tokens":10,"output_tokens":5}}"""
+        val silent = """{"status":"completed","output":[
+            {"type":"function_call","call_id":"c2","name":"play_music","arguments":"{\"query\":\"Kino Gruppa krovi\"}"}],
+            "usage":{"input_tokens":10,"output_tokens":5}}"""
+        val chat = assistant(OpenAiProtocol, Canned(200 to withWords, 200 to silent), AiModel.GPT_SOL)
+
+        val navigate = chat.reply(CONVERSATION) as Reply.Done
+        assertEquals("Поехали.", navigate.text)
+        assertEquals(listOf(AssistantAction.Navigate("Rua Augusta 100, Lisboa")), navigate.actions)
+        val play = chat.reply(CONVERSATION) as Reply.Done
+        assertEquals("Kino Gruppa krovi", play.text)
+        assertEquals(listOf(AssistantAction.PlayMusic("Kino Gruppa krovi")), play.actions)
     }
 
     @Test
@@ -139,7 +163,8 @@ class GeminiTest {
         val body = canned.bodies.single().toString()
         assertTrue(""""contents":[{"role":"user","parts":[{"text":"Weather in Haifa?"}]},{"role":"model","parts":[{"text":"Sunny, 24."}]},{"role":"user","parts":[{"text":"And tomorrow?"}]}]""" in body)
         assertTrue(""""thinkingConfig":{"thinkingLevel":"low"}""" in body)
-        assertTrue(""""tools":[{"google_search":{}}]""" in body)
+        assertTrue("""{"google_search":{}}""" in body)
+        assertTrue(""""functionDeclarations":[{"name":"navigate"""" in body)
         assertTrue(""""systemInstruction":{"parts":[{"text":""" in body)
     }
 
@@ -157,5 +182,24 @@ class GeminiTest {
         assertEquals(Reply.Failed("The Gemini API key was rejected"), gemini.reply(CONVERSATION))
         assertEquals(Reply.Failed("Gemini needs billing turned on for this key in Google AI Studio"), gemini.reply(CONVERSATION))
         assertEquals(Reply.Failed("Gemini's quota or rate limit was reached. Try again later"), gemini.reply(CONVERSATION))
+    }
+
+    @Test
+    fun `a function call becomes an action`() = runTest {
+        val call = """{"candidates":[{"content":{"parts":[{"text":"Switching."},
+            {"functionCall":{"name":"set_language","args":{"language":"ru-RU"}}}]},"finishReason":"STOP"}],
+            "usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}"""
+        val reply = assistant(GeminiProtocol, Canned(200 to call), AiModel.GEMINI_HYDROGEN).reply(CONVERSATION) as Reply.Done
+        assertEquals(listOf(AssistantAction.SetLanguage(SpeechLanguage.RUSSIAN)), reply.actions)
+        assertEquals("Switching.", reply.text)
+    }
+
+    @Test
+    fun `a model that can't combine search with the tools is asked again without search`() = runTest {
+        val invalid = """{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"tools"}}"""
+        val canned = Canned(400 to invalid, 200 to answer)
+        assertTrue(assistant(GeminiProtocol, canned, AiModel.GEMINI_HYDROGEN).reply(CONVERSATION) is Reply.Done)
+        assertTrue("google_search" in canned.bodies[0].toString())
+        assertFalse("google_search" in canned.bodies[1].toString())
     }
 }

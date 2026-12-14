@@ -16,12 +16,16 @@ import com.anthropic.models.messages.Message
 import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
+import com.anthropic.models.messages.Tool
 import com.anthropic.models.messages.WebSearchTool20260318
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.time.Duration
 import java.time.LocalDate
 
@@ -32,6 +36,10 @@ class ClaudeAssistant(
     /** English name of the speech language, for the system prompt. */
     private val languageName: () -> String,
     private val webSearch: () -> Boolean,
+    /** English name of the language to always answer in; null: the language the user speaks. */
+    private val answerLanguageName: () -> String? = { null },
+    /** Where the car is, for the prompt; null when unknown or not shared. */
+    private val place: suspend () -> String? = { null },
     private val today: () -> LocalDate = LocalDate::now,
     /** Client setup and request building run here, never on the main thread. */
     private val worker: CoroutineDispatcher = Dispatchers.Default,
@@ -50,7 +58,7 @@ class ClaudeAssistant(
 
         val model = model()
         val client = clientFor(key)
-        var params = params(turns, model, webSearch())
+        var params = params(turns, model, webSearch(), place())
         var spent = TokenUsage(0, 0, model)
         repeat(MAX_RESUMES + 1) {
             val message = try {
@@ -93,19 +101,39 @@ class ClaudeAssistant(
     private fun interpret(message: Message, usage: TokenUsage): Reply {
         if (message.stopReason().orElse(null) == StopReason.REFUSAL) return Reply.Failed("Claude declined to answer that")
         val text = message.content().mapNotNull { block -> block.text().orElse(null)?.text() }.joinToString("").trim()
-        if (text.isEmpty()) return Reply.Failed("Claude gave no answer")
-        return Reply.Done(text, usage)
+        val actions = message.content().mapNotNull { block -> block.toolUse().orElse(null) }.mapNotNull { call ->
+            AssistantTools.action(call.name(), toJson(call._input()))
+        }
+        return Reply.Done.of(text, actions, usage) ?: Reply.Failed("Claude gave no answer")
     }
 
-    private fun params(turns: List<Turn>, model: AiModel, search: Boolean): MessageCreateParams =
+    /** A tool call's input as kotlinx JSON, through its JSON text. */
+    private fun toJson(input: JsonValue): JsonObject? = runCatching {
+        Json.parseToJsonElement(JSON_MAPPER.writeValueAsString(input)) as? JsonObject
+    }.getOrNull()
+
+    private fun tool(spec: AssistantTools.Spec): Tool {
+        val param = AssistantTools.schema(spec)["properties"]!!.jsonObject.getValue(spec.param.name)
+        val properties = Tool.InputSchema.Properties.builder()
+            .putAdditionalProperty(spec.param.name, JsonValue.fromJsonNode(JSON_MAPPER.readTree(param.toString())))
+            .build()
+        return Tool.builder()
+            .name(spec.name)
+            .description(spec.description)
+            .inputSchema(Tool.InputSchema.builder().properties(properties).required(listOf(spec.param.name)).build())
+            .build()
+    }
+
+    private fun params(turns: List<Turn>, model: AiModel, search: Boolean, place: String?): MessageCreateParams =
         MessageCreateParams.builder()
             .model(model.id)
             .maxTokens(MAX_TOKENS)
-            .system(AssistantPrompt.system(today(), languageName(), search))
+            .system(AssistantPrompt.system(today(), languageName(), search, place, answerLanguageName()))
             // Low effort: a spoken answer should start quickly.
             .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
             .apply {
                 if (search) addTool(WebSearchTool20260318.builder().maxUses(MAX_SEARCHES).build())
+                AssistantTools.ALL.forEach { addTool(tool(it)) }
                 turns.forEach { turn ->
                     when (turn.role) {
                         Turn.Role.USER -> addUserMessage(turn.text)
@@ -153,5 +181,6 @@ class ClaudeAssistant(
         private const val TIMEOUT_SEC = 60L
         private const val MAX_RETRIES = 2
         private const val FALLBACK_BETA = "server-side-fallback-2026-07-01"
+        private val JSON_MAPPER = com.anthropic.core.jsonMapper()
     }
 }

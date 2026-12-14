@@ -3,24 +3,28 @@ package app.talk2ai.car
 import android.graphics.Rect
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.coroutineScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.talk2ai.assistant.Provider
 import app.talk2ai.talk.TalkEngine
 import app.talk2ai.talk.TalkState
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
  * Draws the conversation onto the car surface. Redraws on every state emission and every
- * surface/area change; there is no continuous frame loop.
+ * surface/area change, and runs a frame loop only while the circle moves (not while idle).
  *
  * Surface callbacks and state emissions can arrive in any order. All state lives behind
  * [lock] and every draw happens synchronously on one dedicated thread, so a destroyed
@@ -30,13 +34,21 @@ class SurfaceRenderer(
     private val carContext: CarContext,
     private val lifecycle: Lifecycle,
     private val engine: TalkEngine,
+    /** Who answers, shown in the circle. */
+    private val provider: StateFlow<Provider>,
+    /** A tap on the status circle; called on the main thread. */
+    private val onOrbTap: () -> Unit,
 ) : SurfaceCallback, DefaultLifecycleObserver {
 
     private val renderer = TalkRenderer()
     private val lock = Any()
     private val renderThread = HandlerThread("talk-surface").apply { start() }
     private val renderHandler = Handler(renderThread.looper)
-    private val drawRunnable = Runnable { synchronized(lock) { drawLocked() } }
+    private val drawRunnable = Runnable {
+        val animating = synchronized(lock) { drawLocked() }
+        if (animating) renderHandler.postDelayed(frameRunnable, FRAME_MS)
+    }
+    private val frameRunnable = Runnable { requestDraw() }
 
     // Guarded by lock.
     private var surface: Surface? = null
@@ -46,6 +58,7 @@ class SurfaceRenderer(
     private var visibleArea: Rect? = null
     private var stableArea: Rect? = null
     private var state = TalkState()
+    private var shown = Provider.DEFAULT
 
     init {
         lifecycle.addObserver(this)
@@ -55,8 +68,14 @@ class SurfaceRenderer(
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
         lifecycle.coroutineScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                engine.state.collect { newState ->
-                    synchronized(lock) { state = newState }
+                launch {
+                    engine.state.collect { newState ->
+                        synchronized(lock) { state = newState }
+                        requestDraw()
+                    }
+                }
+                provider.collect { newProvider ->
+                    synchronized(lock) { shown = newProvider }
                     requestDraw()
                 }
             }
@@ -66,6 +85,7 @@ class SurfaceRenderer(
     override fun onDestroy(owner: LifecycleOwner) {
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(null)
         synchronized(lock) { surface = null }
+        renderHandler.removeCallbacksAndMessages(null)
         renderThread.quitSafely()
     }
 
@@ -98,15 +118,23 @@ class SurfaceRenderer(
         requestDraw()
     }
 
+    /** Host API 5+: a tap on the surface. The status circle is the talk button. */
+    override fun onClick(x: Float, y: Float) {
+        val hit = synchronized(lock) { renderer.orbArea?.contains(x, y) == true }
+        if (hit) ContextCompat.getMainExecutor(carContext).execute(onOrbTap)
+    }
+
     /** Coalesces bursts of changes into one draw on the render thread. */
     private fun requestDraw() {
+        renderHandler.removeCallbacks(frameRunnable)
         renderHandler.removeCallbacks(drawRunnable)
         renderHandler.post(drawRunnable)
     }
 
-    private fun drawLocked() {
-        val target = surface ?: return
-        if (!target.isValid || width <= 0 || height <= 0) return
+    /** Draws a frame; true if the circle is moving, so another frame should follow. */
+    private fun drawLocked(): Boolean {
+        val target = surface ?: return false
+        if (!target.isValid || width <= 0 || height <= 0) return false
         val bounds = stableArea?.takeUnless { it.isEmpty }
             ?: visibleArea?.takeUnless { it.isEmpty }
             ?: Rect(0, 0, width, height)
@@ -116,7 +144,7 @@ class SurfaceRenderer(
             // replaced the surface meanwhile. lockCanvas() draws and posts under our lock.
             val canvas = target.lockCanvas(null)
             try {
-                renderer.draw(canvas, bounds, state, dpi)
+                renderer.draw(canvas, bounds, state, dpi, shown, SystemClock.uptimeMillis())
             } finally {
                 target.unlockCanvasAndPost(canvas)
             }
@@ -124,9 +152,13 @@ class SurfaceRenderer(
             // A failed frame is skipped instead of crashing the app on the car screen.
             Log.w(TAG, "Surface draw failed", e)
         }
+        return OrbMotion.animates(state.phase)
     }
 
     private companion object {
         const val TAG = "SurfaceRenderer"
+
+        /** About 25 frames a second while the circle moves. */
+        const val FRAME_MS = 40L
     }
 }

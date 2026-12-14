@@ -51,6 +51,10 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
         Choice(Provider.entries, ui.provider, { it.label }, actions.onSelectProvider)
         Caption(providerCaption(ui.provider))
         key(ui.provider) { ApiKeyField(ui.provider, ui.keyHint, actions.onSaveApiKey) }
+        if (ui.provider == Provider.DOT) {
+            HorizontalDivider()
+            SlackReplies(ui.slackRepliesAllowed, actions.onAllowSlackReplies)
+        }
         // Dot has no models, no search switch and nothing billed per answer.
         if (ui.provider.metered) {
             if (ui.keyHint != null) {
@@ -74,11 +78,29 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
     }
 }
 
+@Composable
+private fun SlackReplies(allowed: Boolean, onAllow: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            if (allowed) "Replies through Slack notifications allowed" else "Allow replies through Slack notifications",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Caption(
+            "Dot answers only messages you send yourself, so your question goes out as a reply to the latest Slack " +
+                "notification from your dot. Talk2AI keeps only that notification's reply button and never reads " +
+                "other notifications. Dot's notifications reach the phone only while Slack on the computer is idle.",
+        )
+        if (!allowed) OutlinedButton(onClick = onAllow) { Text("Allow notification access") }
+    }
+}
+
 private fun providerCaption(provider: Provider): String = when (provider) {
     Provider.DOT ->
-        "Talks to your ChatGPT dot by direct message in Slack, as you. Needs a Slack user token from your own app " +
-            "at ${provider.keySite}, with the scopes chat:write, im:history, im:read and users:read, and a direct " +
-            "message with your dot in that workspace. Dot's messages are read out as they arrive."
+        "Experimental: works only while a Slack notification from your dot is on the phone, and Slack often " +
+            "doesn't send one. Talks to your ChatGPT dot in its Slack direct messages, and reads its messages out " +
+            "as they arrive. Needs " +
+            "the Slack app on this phone, signed in to the dot's workspace, and a Slack user token from your own " +
+            "app at ${provider.keySite} with the scopes im:history, im:read and users:read, to read Dot's answers."
     else ->
         "Answers come from ${provider.label}, with your ${provider.company} ${provider.keyName} (${provider.keySite}). " +
             "Speech recognition and the reading voice run on the phone at no cost."

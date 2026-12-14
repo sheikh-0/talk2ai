@@ -4,24 +4,43 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.core.graphics.withRotation
+import app.talk2ai.assistant.Provider
 import app.talk2ai.assistant.Turn
 import app.talk2ai.talk.TalkState
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Draws one frame for the car: a coloured circle showing what the assistant is doing, its
- * label, and on the right the last thing the user said and the answer. Not thread-safe.
+ * Draws one frame for the car: a circle with the assistant's mark, moving and ringed in a colour
+ * for what it's doing, its label, and on the right the last thing the user said and the answer.
+ * Not thread-safe.
  */
 class TalkRenderer {
 
-    private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DISC }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val mark = ProviderMark()
+    private val arc = RectF()
+    private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    // The text layouts of the last frame, reused while the text and size stay the same.
+    private var laidOut: List<Block>? = null
+    private var laidOutSize = 0L
+    private var layouts: List<StaticLayout> = emptyList()
     private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = DIM
         textAlign = Paint.Align.CENTER
@@ -34,18 +53,29 @@ class TalkRenderer {
     }
     private val messagePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = WARNING }
 
-    fun draw(canvas: Canvas, bounds: Rect, state: TalkState, dpi: Int) {
+    /** The status circle's column in the last frame: tapping anywhere in it talks or stops. */
+    var orbArea: RectF? = null
+        private set
+
+    /** Draws a frame; [provider] is shown in the circle, which moves with [timeMs] while active. */
+    fun draw(canvas: Canvas, bounds: Rect, state: TalkState, dpi: Int, provider: Provider, timeMs: Long) {
         canvas.drawColor(Color.BLACK)
         val scale = (if (dpi > 0) dpi else DEFAULT_DPI) / DEFAULT_DPI.toFloat()
         val pad = PAD_DP * scale
         val orbColumn = bounds.width() * ORB_COLUMN_FRACTION
-        drawOrb(canvas, bounds, orbColumn, state, scale)
+        orbArea = RectF(bounds.left.toFloat(), bounds.top.toFloat(), bounds.left + orbColumn, bounds.bottom.toFloat())
+        drawOrb(canvas, bounds, orbColumn, state, scale, provider, OrbMotion.at(state.phase, timeMs))
 
         val textLeft = bounds.left + orbColumn
         val textWidth = (bounds.right - pad - textLeft).toInt()
         if (textWidth <= 0) return
         val blocks = blocksFor(state, scale)
-        val layouts = layOut(blocks, textWidth, bounds.height() - 2 * pad, scale)
+        val size = textWidth.toLong() shl Int.SIZE_BITS or bounds.height().toLong()
+        if (blocks != laidOut || size != laidOutSize) {
+            layouts = layOut(blocks, textWidth, bounds.height() - 2 * pad, scale)
+            laidOut = blocks
+            laidOutSize = size
+        }
         val total = layouts.sumOf { it.height } + (layouts.size - 1).coerceAtLeast(0) * (GAP_DP * scale).toInt()
         var y = bounds.top + max(pad, (bounds.height() - total) / 2f)
         layouts.forEach { layout ->
@@ -57,23 +87,51 @@ class TalkRenderer {
         }
     }
 
-    private fun drawOrb(canvas: Canvas, bounds: Rect, column: Float, state: TalkState, scale: Float) {
+    private fun drawOrb(
+        canvas: Canvas,
+        bounds: Rect,
+        column: Float,
+        state: TalkState,
+        scale: Float,
+        provider: Provider,
+        motion: OrbMotion,
+    ) {
         val cx = bounds.left + column / 2
         val labelSize = LABEL_SP * scale
         val radius = min(column * ORB_FRACTION, bounds.height() * ORB_HEIGHT_FRACTION)
         val cy = bounds.exactCenterY() - labelSize
+        val idle = state.phase == TalkState.Phase.IDLE
         val color = colorFor(state.phase)
-        orbPaint.color = color
-        orbPaint.alpha = if (state.phase == TalkState.Phase.IDLE) IDLE_ALPHA else FULL_ALPHA
         canvas.drawCircle(cx, cy, radius, orbPaint)
-        if (state.phase == TalkState.Phase.LISTENING) {
-            ringPaint.color = color
+
+        // The ring: what the assistant is doing.
+        ringPaint.color = color
+        ringPaint.strokeWidth = RING_DP * scale * if (state.phase == TalkState.Phase.SPEAKING) motion.scale * 2 else 1f
+        ringPaint.alpha = if (idle) IDLE_ALPHA else FULL_ALPHA
+        canvas.drawCircle(cx, cy, radius, ringPaint)
+        motion.wave?.let { wave ->
             ringPaint.strokeWidth = RING_DP * scale
-            ringPaint.alpha = RING_ALPHA
-            canvas.drawCircle(cx, cy, radius + RING_GAP_DP * scale, ringPaint)
+            ringPaint.alpha = (RING_ALPHA * (1 - wave)).toInt()
+            canvas.drawCircle(cx, cy, radius + RING_GAP_DP * scale * (1 + WAVE_REACH * wave), ringPaint)
         }
+        motion.arcStart?.let { start ->
+            val r = radius + RING_GAP_DP * scale
+            arc.set(cx - r, cy - r, cx + r, cy + r)
+            ringPaint.strokeWidth = RING_DP * scale * 2
+            ringPaint.alpha = FULL_ALPHA
+            canvas.drawArc(arc, start, ARC_SWEEP, false, ringPaint)
+        }
+
+        // The mark: who is answering.
+        canvas.withRotation(motion.rotation, cx, cy) {
+            mark.draw(this, provider, cx, cy, radius * MARK_FRACTION * motion.scale, if (idle) MARK_IDLE_ALPHA else FULL_ALPHA)
+        }
+
         labelPaint.textSize = labelSize
-        canvas.drawText(labelFor(state), cx, cy + radius + labelSize * LABEL_OFFSET, labelPaint)
+        namePaint.textSize = labelSize
+        val nameY = cy + radius + labelSize * LABEL_OFFSET + RING_GAP_DP * scale
+        canvas.drawText(provider.label, cx, nameY, namePaint)
+        canvas.drawText(labelFor(state), cx, nameY + labelSize * LINE_SPACING, labelPaint)
     }
 
     private data class Block(val text: String, val paint: TextPaint, val maxLines: Int)
@@ -128,7 +186,7 @@ class TalkRenderer {
     }
 
     private fun labelFor(state: TalkState): String = when (state.phase) {
-        TalkState.Phase.IDLE -> "Tap the mic"
+        TalkState.Phase.IDLE -> "Tap to talk"
         TalkState.Phase.LISTENING -> if (state.followUp) "Anything else?" else "Listening"
         TalkState.Phase.THINKING -> "Thinking"
         TalkState.Phase.SPEAKING -> "Speaking"
@@ -154,13 +212,19 @@ class TalkRenderer {
         const val FILL = Int.MAX_VALUE
         const val FULL_ALPHA = 255
         const val IDLE_ALPHA = 110
-        const val RING_ALPHA = 140
+        const val RING_ALPHA = 160
+        const val MARK_IDLE_ALPHA = 170
+        const val MARK_FRACTION = 0.62f
+        const val WAVE_REACH = 2.5f
+        const val ARC_SWEEP = 90f
+        const val LINE_SPACING = 1.3f
+        val DISC = Color.rgb(0x1E, 0x1F, 0x22)
         val DIM = Color.rgb(0x9A, 0xA0, 0xA6)
         val LISTENING = Color.rgb(0x7C, 0xD4, 0xFF)
         val THINKING = Color.rgb(0xFF, 0xC8, 0x57)
         val SPEAKING = Color.rgb(0x7D, 0xDB, 0x8E)
         val WARNING = Color.rgb(0xFF, 0x9E, 0x80)
-        const val HINT_IDLE = "Ask anything. Tap the mic, speak, and the answer is read aloud."
+        const val HINT_IDLE = "Ask anything. Tap the circle, speak, and the answer is read aloud."
         const val HINT_LISTENING = "Go ahead, I'm listening."
     }
 }

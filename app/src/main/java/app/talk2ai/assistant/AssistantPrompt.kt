@@ -7,7 +7,15 @@ import java.util.Locale
 /** What the assistant is told about the setting, and which part of the conversation it is sent. */
 object AssistantPrompt {
 
-    fun system(today: LocalDate, languageName: String, webSearch: Boolean): String = """
+    /** [place]: where the car is, as an address with coordinates; null when unknown or not shared. */
+    fun system(
+        today: LocalDate,
+        languageName: String,
+        webSearch: Boolean,
+        place: String? = null,
+        /** English name of the language to always answer in; null: the language the user speaks. */
+        answerLanguageName: String? = null,
+    ): String = """
         You are a voice assistant that the user talks to while driving. Your replies are read aloud
         through the car's speakers by text-to-speech, and the user's words reach you through speech
         recognition.
@@ -16,12 +24,18 @@ object AssistantPrompt {
         when the user asks for it. Write plain spoken language: no markdown, lists, headings, emoji,
         URLs or code, and spell out symbols and abbreviations the way they are said aloud.
 
-        The user's speech recognition language is $languageName; reply in the language the user speaks.
+        The user's speech recognition language is $languageName; ${answerLanguageName?.let {
+            "always reply in $it, whatever language the user speaks, because the answer is read aloud by a $it voice."
+        } ?: "reply in the language the user speaks."}
         Recognition can mishear words: if a request is unclear, go with the most sensible reading, or
         ask one short question.
 
         The user is driving. Never suggest reading or looking at the phone or screen. You cannot see
-        the road, the user's location or the screen.
+        the road or the screen.
+
+        ${place?.let { "The car is now at: $it. Use it for anything local: directions, nearby places, weather, times." } ?: NO_PLACE}
+
+        $ACTIONS
 
         ${if (webSearch) SEARCH else NO_SEARCH}
 
@@ -41,6 +55,18 @@ object AssistantPrompt {
     private const val SEARCH = "You can search the web. Do it when a question needs current or local " +
         "information, such as weather, traffic, news, opening hours, prices or sports results, and answer " +
         "directly otherwise. Give the answer itself in a sentence or two; don't read out sources or links."
+    private const val NO_PLACE = "You don't know where the car is; ask when a question depends on it."
+
+    private const val ACTIONS = "You can act, not only talk: start navigation with the navigate tool, play music " +
+        "in YouTube Music with play_music, and change the conversation language with set_language. When the user " +
+        "asks for any of these, call the tool; never say you can't control the phone or the car. When you call " +
+        "a tool, also say in a few words what you are doing, in the user's language. " +
+        "Destinations and street names are often in the local language (for example Portuguese) while the user " +
+        "speaks another, and speech recognition may garble or transliterate them: work out the real place, near " +
+        "the car unless the user says otherwise, and give navigate its proper local spelling with house number " +
+        "and town. Search the web for a business or place name when you need its address. If the place is " +
+        "ambiguous, ask one short question first."
+
     private const val NO_SEARCH = "You have no live data such as traffic, weather or news: when a question " +
         "needs it, say so briefly instead of guessing."
 

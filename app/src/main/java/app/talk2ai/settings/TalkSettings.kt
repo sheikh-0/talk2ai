@@ -48,6 +48,19 @@ class TalkSettings(context: Context) {
     )
     val language: StateFlow<SpeechLanguage> = _language.asStateFlow()
 
+    private val _answerLanguage = MutableStateFlow(SpeechLanguage.byTag(prefs.getString(KEY_ANSWER_LANGUAGE, null)))
+
+    /** The language answers are given and read in; null: the language the user speaks. */
+    val answerLanguage: StateFlow<SpeechLanguage?> = _answerLanguage.asStateFlow()
+
+    /** The language the voice reads answers in. */
+    val voiceLanguage: SpeechLanguage get() = _answerLanguage.value ?: _language.value
+
+    private val _shareLocation = MutableStateFlow(prefs.getBoolean(KEY_SHARE_LOCATION, true))
+
+    /** Whether the car's location goes to the assistant with each question (needs the location permission). */
+    val shareLocation: StateFlow<Boolean> = _shareLocation.asStateFlow()
+
     private val _followUp = MutableStateFlow(prefs.getBoolean(KEY_FOLLOW_UP, true))
 
     /** Whether the assistant listens again after answering, so the user can just keep talking. */
@@ -82,6 +95,16 @@ class TalkSettings(context: Context) {
         prefs.edit { putString(KEY_LANGUAGE, language.tag) }
     }
 
+    fun setAnswerLanguage(language: SpeechLanguage?) {
+        _answerLanguage.value = language
+        prefs.edit { if (language == null) remove(KEY_ANSWER_LANGUAGE) else putString(KEY_ANSWER_LANGUAGE, language.tag) }
+    }
+
+    fun setShareLocation(enabled: Boolean) {
+        _shareLocation.value = enabled
+        prefs.edit { putBoolean(KEY_SHARE_LOCATION, enabled) }
+    }
+
     fun setFollowUp(enabled: Boolean) {
         _followUp.value = enabled
         prefs.edit { putBoolean(KEY_FOLLOW_UP, enabled) }
@@ -113,6 +136,8 @@ class TalkSettings(context: Context) {
         private const val KEY_LIMIT = "monthly_limit_usd"
         private const val KEY_LANGUAGE = "speech_language"
         private const val KEY_FOLLOW_UP = "follow_up"
+        private const val KEY_SHARE_LOCATION = "share_location"
+        private const val KEY_ANSWER_LANGUAGE = "answer_language"
         private const val HINT_CHARS = 4
         private const val NO_LIMIT = 0
 

@@ -19,6 +19,12 @@ data class PhoneUi(
     val month: String,
     val language: SpeechLanguage,
     val followUp: Boolean,
+    /** Whether Talk2AI has notification access: to control YouTube Music, and to reply to Dot. */
+    val slackRepliesAllowed: Boolean = false,
+    val shareLocation: Boolean = true,
+    val locationAllowed: Boolean = false,
+    /** null: answers come in the language the user speaks. */
+    val answerLanguage: SpeechLanguage? = null,
 ) {
     val model: AiModel get() = models.getValue(provider)
     val keyHint: String? get() = keyHints[provider]
@@ -38,4 +44,8 @@ class PhoneActions(
     val onSelectLanguage: (SpeechLanguage) -> Unit,
     val onFollowUp: (Boolean) -> Unit,
     val onVoiceSettings: () -> Unit,
+    val onAllowSlackReplies: () -> Unit = {},
+    val onShareLocation: (Boolean) -> Unit = {},
+    val onAllowLocation: () -> Unit = {},
+    val onSelectAnswerLanguage: (SpeechLanguage?) -> Unit = {},
 )

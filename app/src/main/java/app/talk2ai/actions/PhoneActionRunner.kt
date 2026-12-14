@@ -1,0 +1,40 @@
+package app.talk2ai.actions
+
+import android.util.Log
+import app.talk2ai.assistant.AssistantAction
+import app.talk2ai.settings.TalkSettings
+import app.talk2ai.talk.ActionRunner
+
+/** Carries out the assistant's actions on this phone (and its car screen). */
+class PhoneActionRunner(
+    private val settings: TalkSettings,
+    private val navigator: Navigator,
+    private val music: MusicPlayer,
+    private val search: YouTubeMusicSearch,
+) : ActionRunner {
+    override suspend fun run(action: AssistantAction): String? = when (action) {
+        is AssistantAction.Navigate -> navigator.navigate(action.destination)
+        is AssistantAction.PlayMusic -> {
+            val song = search.find(action.query)
+            Log.d(TAG, "Music: ${if (song == null) "nothing found" else "found a song"}")
+            if (song == null) MSG_NOT_FOUND else music.play(YouTubeMusicSearch.watchLink(song))
+        }
+        is AssistantAction.SetLanguage -> {
+            // "Switch to Russian": speak and hear Russian.
+            settings.setLanguage(action.language)
+            settings.setAnswerLanguage(null)
+            Log.d(TAG, "Language: ${action.language.tag}")
+            null
+        }
+        is AssistantAction.SetAnswerLanguage -> {
+            settings.setAnswerLanguage(action.language)
+            Log.d(TAG, "Answer language: ${action.language?.tag ?: "same"}")
+            null
+        }
+    }
+
+    private companion object {
+        const val TAG = "Talk2AI"
+        const val MSG_NOT_FOUND = "Couldn't find that in YouTube Music"
+    }
+}

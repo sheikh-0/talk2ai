@@ -41,7 +41,7 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
     override fun onGetTemplate(): Template {
         val talk = Action.Builder()
             .setIcon(icon(if (active) R.drawable.ic_stop else R.drawable.ic_mic))
-            .setOnClickListener(::onTalk)
+            .setOnClickListener(::toggleTalk)
             .build()
         val newChat = Action.Builder()
             .setIcon(icon(R.drawable.ic_new_chat))
@@ -56,7 +56,8 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
             .build()
     }
 
-    private fun onTalk() {
+    /** Starts listening, or stops whatever is going on. Main thread. */
+    fun toggleTalk() {
         if (active) {
             engine.stop()
             return
@@ -68,7 +69,8 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
         if (ContextCompat.checkSelfPermission(carContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startTalking()
         } else {
-            // Shows the permission prompt on the phone.
+            // Shows the permission prompt on the phone, which the driver may not be looking at.
+            CarToast.makeText(carContext, "Allow the microphone on the phone", CarToast.LENGTH_LONG).show()
             carContext.requestPermissions(listOf(Manifest.permission.RECORD_AUDIO)) { granted, _ ->
                 if (Manifest.permission.RECORD_AUDIO in granted) {
                     startTalking()

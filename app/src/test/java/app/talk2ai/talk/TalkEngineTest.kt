@@ -3,6 +3,8 @@
 package app.talk2ai.talk
 
 import app.talk2ai.assistant.Assistant
+import app.talk2ai.assistant.AssistantAction
+import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.Turn
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +76,15 @@ class TalkEngineTest {
         val voice = FakeVoice()
         val focus = FakeFocus(focusGranted)
         var followUpOn = followUp
-        val engine = TalkEngine(scope, assistant, voice, focus) { followUpOn }
+        val ran = mutableListOf<AssistantAction>()
+        var actionProblem: String? = null
+        /** How many things had been said when each action ran. */
+        val saidBefore = mutableListOf<Int>()
+        val engine = TalkEngine(scope, assistant, voice, focus, followUp = { followUpOn }) { action ->
+            ran += action
+            saidBefore += voice.said.size
+            actionProblem
+        }
     }
 
     private fun TestScope.harness(vararg replies: Reply, followUp: Boolean = false, focusGranted: Boolean = true) =
@@ -235,5 +245,45 @@ class TalkEngineTest {
         assertFalse(h.engine.state.value.phase == TalkState.Phase.IDLE)
         h.engine.stop()
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `navigation starts after the reply is said, and the app stops listening`() = runTest {
+        val go = AssistantAction.Navigate("Rua Augusta 100, Lisboa")
+        val h = harness(Reply.Done("Starting navigation.", actions = listOf(go)), followUp = true)
+        val listener = FakeListener(Heard.Speech("Take me to Rua Augusta"))
+        h.engine.start(listener)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Starting navigation."), h.voice.said)
+        assertEquals(listOf(go), h.ran)
+        assertEquals(listOf(1), h.saidBefore)
+        assertEquals(listOf(false), listener.followUps) // no follow-up listen over the navigation voice
+        assertNull(h.engine.state.value.message)
+    }
+
+    @Test
+    fun `a language switch happens before the confirmation is spoken, and the talk goes on`() = runTest {
+        val switch = AssistantAction.SetLanguage(SpeechLanguage.RUSSIAN)
+        val h = harness(Reply.Done("Хорошо.", actions = listOf(switch)), followUp = true)
+        val listener = FakeListener(Heard.Speech("Switch to Russian"))
+        h.engine.start(listener)
+        advanceUntilIdle()
+
+        assertEquals(listOf(switch), h.ran)
+        assertEquals(listOf(0), h.saidBefore) // switched before "Хорошо." was said
+        assertEquals(listOf("Хорошо."), h.voice.said)
+        assertEquals(listOf(false, true), listener.followUps) // and kept listening
+    }
+
+    @Test
+    fun `an action that can't be done is said and shown`() = runTest {
+        val h = harness(Reply.Done("Playing Kino.", actions = listOf(AssistantAction.PlayMusic("Kino"))))
+        h.actionProblem = "Start YouTube Music once, then ask me again"
+        h.engine.start(FakeListener(Heard.Speech("Play Kino")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Playing Kino.", "Start YouTube Music once, then ask me again"), h.voice.said)
+        assertEquals("Start YouTube Music once, then ask me again", h.engine.state.value.message)
     }
 }

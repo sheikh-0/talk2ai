@@ -7,11 +7,12 @@ import app.talk2ai.assistant.http.bool
 import app.talk2ai.assistant.http.obj
 import app.talk2ai.assistant.http.str
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
-/** One Slack message, as far as we need it. [ts] is Slack's id and also its time. */
-data class SlackMessage(val ts: String, val user: String?, val text: String, val fromBot: Boolean)
+/**
+ * One Slack message, as far as we need it. [ts] is Slack's id and also its time; [latestReply]
+ * is the newest reply's ts when the message starts a thread.
+ */
+data class SlackMessage(val ts: String, val user: String?, val text: String, val latestReply: String? = null)
 
 /** A Slack user with the names Slack knows it by. */
 data class SlackUser(val id: String, val isBot: Boolean, val names: List<String>)
@@ -20,8 +21,9 @@ data class SlackUser(val id: String, val isBot: Boolean, val names: List<String>
 class SlackError(val code: String, val needed: String? = null) : Exception(code)
 
 /**
- * The few Slack Web API methods Dot needs, called with the user's own token, so messages are
- * sent as the user. Throws [SlackError] for Slack errors and IOException when Slack can't be reached.
+ * The few Slack Web API methods Dot needs, read-only, called with the user's own token. (Dot
+ * ignores messages posted through the API, which Slack marks as sent by an app, so questions go
+ * through the Slack app's notification reply instead.) Throws [SlackError] for Slack errors and IOException when Slack can't be reached.
  */
 class SlackApi(private val api: JsonApi, private val token: String) {
     /** Who the token belongs to. */
@@ -40,22 +42,13 @@ class SlackApi(private val api: JsonApi, private val token: String) {
         val user = call(api.get("$BASE/users.info", auth(), mapOf("user" to id)))["user"].obj() ?: throw SlackError("no_user")
         val profile = user["profile"].obj()
         val names = listOfNotNull(user["name"].str(), user["real_name"].str(), profile?.get("display_name").str(), profile?.get("real_name").str())
-        return SlackUser(id, user["is_bot"].bool(), names.filter(String::isNotBlank))
+        // Slack "agents" such as a dot may be app users rather than classic bots.
+        return SlackUser(id, user["is_bot"].bool() || user["is_app_user"].bool(), names.filter(String::isNotBlank))
     }
 
-    /** Posts [text] to [channel] as the user; returns the new message's ts. */
-    suspend fun post(channel: String, text: String): String {
-        val body = buildJsonObject {
-            put("channel", channel)
-            put("text", text)
-        }
-        return call(api.post("$BASE/chat.postMessage", auth(), body))["ts"].str() ?: throw SlackError("no_ts")
-    }
-
-    /** Messages in [channel] after [after] (exclusive), oldest first. */
-    suspend fun messagesAfter(channel: String, after: String): List<SlackMessage> =
-        messages(api.get("$BASE/conversations.history", auth(), mapOf("channel" to channel, "oldest" to after, "limit" to PAGE)))
-            .filter { isAfter(it.ts, after) }
+    /** The newest top-level messages in [channel], oldest first, with their thread activity. */
+    suspend fun recent(channel: String): List<SlackMessage> =
+        messages(api.get("$BASE/conversations.history", auth(), mapOf("channel" to channel, "limit" to RECENT)))
 
     /** Replies in the thread started by [parent] (Slack lists the parent first; it is left out). */
     suspend fun threadReplies(channel: String, parent: String): List<SlackMessage> =
@@ -65,7 +58,7 @@ class SlackApi(private val api: JsonApi, private val token: String) {
     private fun messages(response: JsonResponse): List<SlackMessage> =
         call(response)["messages"].arr().mapNotNull { it.obj() }.mapNotNull { m ->
             val ts = m["ts"].str() ?: return@mapNotNull null
-            SlackMessage(ts, m["user"].str(), m["text"].str().orEmpty(), fromBot = m["bot_id"].str() != null)
+            SlackMessage(ts, m["user"].str(), m["text"].str().orEmpty(), latestReply = m["latest_reply"].str())
         }.sortedBy { it.ts.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO }
 
     private fun call(response: JsonResponse): JsonObject {
@@ -81,6 +74,7 @@ class SlackApi(private val api: JsonApi, private val token: String) {
     private companion object {
         const val BASE = "https://slack.com/api"
         const val PAGE = "200"
+        const val RECENT = "20"
         const val STATUS_TOO_MANY = 429
     }
 }

@@ -1,10 +1,12 @@
 package app.talk2ai.assistant.http
 
 import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.AssistantTools
 import app.talk2ai.assistant.Provider
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.TokenUsage
 import app.talk2ai.assistant.Turn
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -34,7 +36,18 @@ object OpenAiProtocol : Protocol {
         // Reasoning tokens count against this too, so it is far above a spoken reply's length.
         put("max_output_tokens", MAX_OUTPUT_TOKENS)
         putJsonObject("reasoning") { put("effort", "low") }
-        if (webSearch) putJsonArray("tools") { addJsonObject { put("type", "web_search") } }
+        putJsonArray("tools") {
+            AssistantTools.ALL.forEach { spec ->
+                addJsonObject {
+                    put("type", "function")
+                    put("name", spec.name)
+                    put("description", spec.description)
+                    put("parameters", AssistantTools.schema(spec))
+                    put("strict", true)
+                }
+            }
+            if (webSearch) addJsonObject { put("type", "web_search") }
+        }
         put("store", false)
     }
 
@@ -43,14 +56,19 @@ object OpenAiProtocol : Protocol {
         val parts = output.filter { it["type"].str() == "message" }.flatMap { it["content"].arr() }.mapNotNull { it.obj() }
         if (parts.any { it["type"].str() == "refusal" }) return Reply.Failed("ChatGPT declined to answer that")
         val text = parts.filter { it["type"].str() == "output_text" }.mapNotNull { it["text"].str() }.joinToString("").trim()
-        if (text.isEmpty()) {
+        val actions = output.filter { it["type"].str() == "function_call" }.mapNotNull { call ->
+            val args = call["arguments"].str()?.let { runCatching { Json.parseToJsonElement(it).obj() }.getOrNull() }
+            call["name"].str()?.let { AssistantTools.action(it, args) }
+        }
+        if (text.isEmpty() && actions.isEmpty()) {
             val cutOff = body?.get("status").str() == "incomplete"
             return Reply.Failed(if (cutOff) "ChatGPT's answer was cut off" else "ChatGPT gave no answer")
         }
         val usage = body?.get("usage").obj()
         return Reply.Done(
-            text,
-            TokenUsage(
+            text.ifEmpty { actions.joinToString(". ") { AssistantTools.spokenFallback(it) } },
+            actions = actions,
+            usage = TokenUsage(
                 inputTokens = usage?.get("input_tokens").long() ?: 0,
                 outputTokens = usage?.get("output_tokens").long() ?: 0,
                 model = model,
@@ -76,6 +94,7 @@ object OpenAiProtocol : Protocol {
     private const val MAX_OUTPUT_TOKENS = 4_000
 }
 
+internal const val STATUS_BAD_REQUEST = 400
 internal const val STATUS_UNAUTHORIZED = 401
 internal const val STATUS_FORBIDDEN = 403
 internal const val STATUS_TOO_MANY = 429

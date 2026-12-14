@@ -10,13 +10,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.talk2ai"
+        applicationId = "com.talk2ai"
         // 33: the speech recognizer takes audio the app hands it (RecognizerIntent.EXTRA_AUDIO_SOURCE),
         // which is how speech from the car's microphone reaches it.
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 5
+        versionName = "0.5"
     }
 
     packaging {
@@ -41,6 +41,10 @@ android {
     }
 
     buildTypes {
+        // Installs next to the Play copy (com.talk2ai), so testing never disturbs it.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             // R8 strips the unused parts of the Anthropic SDK (its full build is ~80 MB of dex).
             isMinifyEnabled = true
@@ -91,6 +95,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
 
     implementation(libs.androidx.car.app)
+    implementation(libs.androidx.car.app.projected)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.anthropic.java)

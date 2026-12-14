@@ -1,6 +1,7 @@
 package app.talk2ai.talk
 
 import app.talk2ai.assistant.Assistant
+import app.talk2ai.assistant.AssistantAction
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.Turn
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,8 @@ class TalkEngine(
     private val voice: Voice,
     private val focus: Focus,
     private val followUp: () -> Boolean,
+    /** Carries out what the assistant asked for (navigation, music, language). */
+    private val actions: ActionRunner = ActionRunner { null },
 ) {
     private val _state = MutableStateFlow(TalkState())
     val state: StateFlow<TalkState> = _state.asStateFlow()
@@ -81,13 +84,26 @@ class TalkEngine(
                 }
                 is Reply.Done -> {
                     history += Turn.assistant(reply.text)
+                    // A new language first, so the confirmation is already spoken in it.
+                    val (switches, others) = reply.actions.partition { it.isSetting }
+                    run(switches)?.let { return failed(it) }
                     show(TalkState.Phase.SPEAKING)
                     if (!reply.spoken) voice.say(reply.text)
+                    if (others.isNotEmpty()) {
+                        // Navigation or music takes over now: stop listening rather than talk over it.
+                        return run(others)?.let { failed(it) }
+                    }
                 }
             }
             if (!followUp()) return null
             followingUp = true
         }
+    }
+
+    /** Runs [list] in order; returns the first failure's message. */
+    private suspend fun run(list: List<AssistantAction>): String? {
+        list.forEach { action -> actions.run(action)?.let { return it } }
+        return null
     }
 
     /** Says what went wrong, since the driver may not be looking at the screen. */

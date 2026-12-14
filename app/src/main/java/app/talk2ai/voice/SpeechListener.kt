@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -55,16 +57,17 @@ class SpeechListener(
         val result = CompletableDeferred<Heard>()
         var recognizer: SpeechRecognizer? = null
         val intent = intent(readSide)
+        val callbacks = Callbacks(result, onPartial)
         try {
             recognizer = withContext(Dispatchers.Main) {
                 create().apply {
-                    setRecognitionListener(Callbacks(result, onPartial))
+                    setRecognitionListener(callbacks)
                     startListening(intent)
                 }
             }
             val config = Endpointer.Config(noSpeechTimeoutMs = if (followUp) FOLLOW_UP_TIMEOUT_MS else FIRST_TIMEOUT_MS)
             val pump = launch(Dispatchers.IO) {
-                pump(stream, ParcelFileDescriptor.AutoCloseOutputStream(writeSide), Endpointer(config), result, recognizer)
+                pump(stream, ParcelFileDescriptor.AutoCloseOutputStream(writeSide), Endpointer(config), result, recognizer, callbacks)
             }
             val heard = withTimeoutOrNull(OVERALL_TIMEOUT_MS) { result.await() }
             pump.cancel()
@@ -96,6 +99,7 @@ class SpeechListener(
         endpointer: Endpointer,
         result: CompletableDeferred<Heard>,
         recognizer: SpeechRecognizer,
+        callbacks: Callbacks,
     ) = coroutineScope {
         val buffer = ByteArray(BUFFER_BYTES)
         var decision = Endpointer.Decision.CONTINUE
@@ -117,7 +121,9 @@ class SpeechListener(
         }
         Log.d(TAG, "Endpointer: $decision")
         when (decision) {
-            Endpointer.Decision.NO_SPEECH -> result.complete(Heard.Silence)
+            // Quiet speech can stay under the endpointer's level while the recognizer still
+            // understood it (seen on the phone's own microphone): keep what it recognized.
+            Endpointer.Decision.NO_SPEECH -> withContext(Dispatchers.Main) { callbacks.finishWithWhatWasHeard() }
             Endpointer.Decision.END_OF_SPEECH, Endpointer.Decision.TOO_LONG ->
                 withContext(Dispatchers.Main) { recognizer.stopListening() }
             Endpointer.Decision.CONTINUE -> Unit
@@ -138,12 +144,25 @@ class SpeechListener(
         putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
     }
 
+    /** Recognizer callbacks, all on the main thread. */
     private class Callbacks(
         private val result: CompletableDeferred<Heard>,
         private val onPartial: (String) -> Unit,
     ) : RecognitionListener {
         private val segments = mutableListOf<String>()
         private var lastPartial: String? = null
+        private val main = Handler(Looper.getMainLooper())
+
+        /**
+         * The recognizer has text and the speaker paused: finish unless they go on within
+         * [PAUSE_DONE_MS]. Doesn't depend on the endpointer, which can miss quiet speech.
+         */
+        private val pauseDone = Runnable {
+            Log.d(TAG, "Pause after ${segments.size} segments: done")
+            finish(null)
+        }
+
+        fun finishWithWhatWasHeard() = finish(null)
 
         override fun onResults(results: Bundle?) {
             val text = firstText(results)
@@ -156,6 +175,10 @@ class SpeechListener(
             Log.d(TAG, "Segment: ${text?.length ?: 0} chars")
             text?.takeIf(String::isNotBlank)?.let(segments::add)
             lastPartial = null
+            if (segments.isNotEmpty()) {
+                main.removeCallbacks(pauseDone)
+                main.postDelayed(pauseDone, PAUSE_DONE_MS)
+            }
         }
 
         override fun onEndOfSegmentedSession() {
@@ -165,18 +188,21 @@ class SpeechListener(
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = firstText(partialResults)?.takeIf(String::isNotBlank) ?: return
+            main.removeCallbacks(pauseDone) // still talking
             lastPartial = text
             onPartial((segments + text).joinToString(" "))
         }
 
         /** The final text, else what was recognized along the way: the final result can come back empty. */
         private fun finish(text: String?) {
+            main.removeCallbacks(pauseDone)
             val heard = text?.takeIf(String::isNotBlank)
                 ?: (segments + listOfNotNull(lastPartial)).joinToString(" ").takeIf(String::isNotBlank)
             result.complete(if (heard == null) Heard.Silence else Heard.Speech(heard))
         }
 
         override fun onError(error: Int) {
+            main.removeCallbacks(pauseDone)
             Log.d(TAG, "Recognizer error $error")
             result.complete(heardFor(error))
         }
@@ -185,6 +211,7 @@ class SpeechListener(
             Log.d(TAG, "Recognizer ready")
         }
         override fun onBeginningOfSpeech() {
+            main.removeCallbacks(pauseDone)
             Log.d(TAG, "Recognizer heard speech")
         }
         override fun onEndOfSpeech() {
@@ -204,6 +231,7 @@ class SpeechListener(
         private const val FIRST_TIMEOUT_MS = 8_000L
         private const val FOLLOW_UP_TIMEOUT_MS = 7_000L
         private const val OVERALL_TIMEOUT_MS = 60_000L
+        private const val PAUSE_DONE_MS = 1_500L
         private val LANGUAGE_MISSING = Heard.Failed("Downloading speech recognition for this language. Try again in a minute")
 
         /** What a recognizer error means for the conversation. */

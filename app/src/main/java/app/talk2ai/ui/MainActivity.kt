@@ -1,11 +1,14 @@
 package app.talk2ai.ui
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,12 +22,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.talk2ai.AppGraph
+import app.talk2ai.assistant.slack.SlackReplyListener
 import app.talk2ai.voice.PhoneMicInput
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
     private val micAllowed = MutableStateFlow(false)
+    private val slackRepliesAllowed = MutableStateFlow(false)
+    private val locationAllowed = MutableStateFlow(false)
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        locationAllowed.value = AppGraph.location.allowed()
+    }
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micAllowed.value = granted
     }
@@ -49,6 +58,12 @@ class MainActivity : ComponentActivity() {
             onSelectLanguage = settings::setLanguage,
             onFollowUp = settings::setFollowUp,
             onVoiceSettings = ::openVoiceSettings,
+            onAllowSlackReplies = ::openNotificationAccess,
+            onShareLocation = settings::setShareLocation,
+            onSelectAnswerLanguage = settings::setAnswerLanguage,
+            onAllowLocation = {
+                askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
         )
         val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             dynamicDarkColorScheme(this)
@@ -66,7 +81,14 @@ class MainActivity : ComponentActivity() {
             val spent by usage.usage.collectAsStateWithLifecycle()
             val language by settings.language.collectAsStateWithLifecycle()
             val followUp by settings.followUp.collectAsStateWithLifecycle()
-            val ui = PhoneUi(talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp)
+            val slackReplies by slackRepliesAllowed.collectAsStateWithLifecycle()
+            val shareLocation by settings.shareLocation.collectAsStateWithLifecycle()
+            val location by locationAllowed.collectAsStateWithLifecycle()
+            val answerLanguage by settings.answerLanguage.collectAsStateWithLifecycle()
+            val ui = PhoneUi(
+                talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
+                shareLocation, location, answerLanguage,
+            )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }
     }
@@ -75,6 +97,22 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         micAllowed.value = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+        locationAllowed.value = AppGraph.location.allowed()
+        slackRepliesAllowed.value = getSystemService(NotificationManager::class.java)
+            .isNotificationListenerAccessGranted(slackListener())
+    }
+
+    private fun slackListener() = ComponentName(this, SlackReplyListener::class.java)
+
+    private fun openNotificationAccess() {
+        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, slackListener().flattenToString())
+        try {
+            startActivity(detail)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No notification access screen for one app", e)
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
     }
 
     private fun openVoiceSettings() {

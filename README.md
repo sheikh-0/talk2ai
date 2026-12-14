@@ -6,10 +6,11 @@ Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Aut
 
 - The car's microphone (or the phone's, from the phone app) feeds Google's **on-device** speech recognizer.
 - What you said goes to the assistant you picked in the phone app, with your own API key for it: **Claude** (Anthropic), **ChatGPT** (OpenAI) or **Gemini** (Google AI Studio). Each offers three models, from strongest to cheapest. An optional monthly spending limit covers all of them together.
-- **Dot** (your ChatGPT dot) works differently: there's no API for dots, so Talk2AI messages your dot in Slack, as you, and reads its messages out as they arrive. Dot keeps its own memory and runs on your ChatGPT plan; nothing is billed through Talk2AI. Setup below.
+- **Dot** (your ChatGPT dot, **experimental**) works differently: there's no API for dots, so Talk2AI messages your dot in Slack, as you, and reads its messages out as they arrive. Dot keeps its own memory and runs on your ChatGPT plan; nothing is billed through Talk2AI. Setup below.
 - **Web search** (on by default) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
 - The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German).
 - The conversation is remembered until you tap **New conversation**.
+- **Actions**: "take me to …" starts the car's navigation app (Waze or Google Maps) on the car screen; "play …" plays in YouTube Music; "switch to Russian" changes the language, and "answer in English" keeps you speaking one language while answers come in another (also on the phone: **I speak** and **Answers in**). The assistant gets the car's current address, so it can resolve nearby places, and Portuguese addresses said in Russian or English.
 
 Nothing is stored on a server except what the chosen provider receives for each answer (for Dot: Slack and OpenAI). Speech recognition and the reading voice run on the phone.
 
@@ -21,13 +22,15 @@ Nothing is stored on a server except what the chosen provider receives for each 
 
 If recognition says the language is downloading, give it a minute on Wi-Fi.
 
-### Dot via Slack
+### Dot via Slack (experimental)
+
+Dot ignores messages posted through Slack's API (Slack marks them as sent by an app), so Talk2AI sends your question as a reply to the latest Slack notification from your dot, which Slack sends as you. That works only while such a notification is on the phone, and in testing (Dec 2026) Slack often didn't push Dot's replies to the phone. Treat it as a preview until OpenAI opens a proper route to dots.
 
 1. Use a Slack workspace of your own (a free one is fine), not a work one: the token can read your direct messages there.
-2. Connect your dot to that workspace from the dot's settings in ChatGPT, then open a direct message with it in Slack and say hello.
-3. At api.slack.com/apps: **Create New App** → **From scratch**, name it Talk2AI, pick that workspace.
-4. **OAuth & Permissions** → **User Token Scopes**: add `chat:write`, `im:history`, `im:read`, `users:read`. Then **Install to Workspace** and allow.
-5. Copy the **User OAuth Token** (starts with `xoxp-`) into Talk2AI → Assistant → Dot.
+2. Connect your dot to that workspace from the dot's settings in ChatGPT, then open a direct message with it in Slack and say hello. Sign in to the workspace in the Slack app on the phone, with notifications on.
+3. At api.slack.com/apps: **Create an App** → **Paste a manifest**, pick that workspace, and use user scopes `im:history`, `im:read`, `users:read` (no bot scopes). **Create and Install**, then allow.
+4. Copy the **User OAuth Token** (starts with `xoxp-`, not the `xapp-` app-level token) into Talk2AI → Assistant → Dot.
+5. In the same section, tap **Allow notification access** and turn Talk2AI on.
 
 Talk2AI finds the direct message with a bot whose name contains "dot". It sends only your newest question (Dot remembers the rest). Dot often answers in steps ("One sec, checking…", then the answer); each message is read out as it arrives, and Talk2AI waits a little longer after a short one. An answer that comes after it stopped waiting is read at the start of your next question.
 
@@ -41,13 +44,13 @@ One-time setup in the Play Console:
 1. **Create app**: name Talk2AI, app, free.
 2. **Test and release → Setup → Advanced settings → Form factors**: add **Android Auto** and accept its terms.
 3. **Testing → Internal testing → Testers**: pick the same email list as Car-a-oki.
-4. **App content**: the microphone permission means Play wants a **privacy policy** URL: use https://github.com/sheikh-0/talk2ai/blob/main/PRIVACY.md. The **Data safety** form should match it: audio is turned into text by Android's recognizer (on the phone when supported) and not kept; the recognized text is sent to the chosen AI provider to answer, encrypted in transit, and not stored by the app; API keys stay on the phone; no analytics.
+4. **App content**: the microphone permission means Play wants a **privacy policy** URL: use https://github.com/sheikh-0/talk2ai/blob/main/PRIVACY.md. The **Data safety** form should match it: audio is turned into text by Android's recognizer (on the phone when supported) and not kept; the recognized text is sent to the chosen AI provider to answer, encrypted in transit, and not stored by the app; API keys stay on the phone; no analytics. Notification access (Dot only) is used to reply to Slack notifications from the user's dot; their text is never read or kept.
 
 Each release:
 1. Raise `versionCode` in `app/build.gradle.kts`, then `./gradlew bundleRelease`.
 2. Check the R8 build on the phone first: `./gradlew assembleStaging`, install `app-staging.apk`, open it once, and run a question (see CLAUDE.md).
 3. **Internal testing → Create new release**: upload `app/build/outputs/bundle/release/app-release.aab` (first time: accept Play App Signing), optionally `app/build/outputs/mapping/release/mapping.txt`, then **Save and publish**.
-4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. Remove adb copies first (`adb uninstall app.talk2ai`); the API key has to be entered again in the Play copy.
+4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. Remove adb copies first (`adb uninstall app.talk2ai app.talk2ai.staging`); the API key has to be entered again in the Play copy.
 5. Reconnect the phone to the car; if Talk2AI isn't in the launcher, tick it under Android Auto settings → **Customize launcher**.
 
 The Play Store icon (512 × 512) is `play/icon-512.png`.

@@ -27,6 +27,9 @@ interface Protocol {
     /** A short spoken message for a failed response. */
     fun describe(response: JsonResponse): String
 
+    /** Whether a failed response may be because the model can't search and use the app's tools at once. */
+    fun retryWithoutSearch(response: JsonResponse): Boolean = false
+
     /** What to log about a failed response: status and error code only, never the message (it can quote the key). */
     fun errorSummary(response: JsonResponse): String
 }
@@ -38,6 +41,10 @@ class HttpAssistant(
     private val model: () -> AiModel,
     private val languageName: () -> String,
     private val webSearch: () -> Boolean,
+    /** English name of the language to always answer in; null: the language the user speaks. */
+    private val answerLanguageName: () -> String? = { null },
+    /** Where the car is, for the prompt; null when unknown or not shared. */
+    private val place: suspend () -> String? = { null },
     private val today: () -> LocalDate = LocalDate::now,
     private val api: JsonApi = JsonApi(),
     private val onError: (String) -> Unit = {},
@@ -51,7 +58,8 @@ class HttpAssistant(
         if (turns.isEmpty()) return Reply.Failed("Nothing to answer")
         val model = model()
         val search = webSearch()
-        val body = protocol.body(AssistantPrompt.system(today(), languageName(), search), turns, model, search)
+        val system = AssistantPrompt.system(today(), languageName(), search, place(), answerLanguageName())
+        var body = protocol.body(system, turns, model, search)
 
         var attempt = 0
         while (true) {
@@ -63,6 +71,13 @@ class HttpAssistant(
             }
             if (response.ok) return protocol.parse(response.body, model)
             onError("${provider.label} ${protocol.errorSummary(response)}")
+            // Not every model takes web search together with the app's tools: retry without search.
+            if (search && attempt == 0 && protocol.retryWithoutSearch(response)) {
+                onError("${provider.label}: retrying without web search")
+                body = protocol.body(system, turns, model, webSearch = false)
+                attempt++
+                continue
+            }
             if (response.status !in RETRYABLE || ++attempt > MAX_RETRIES) return Reply.Failed(protocol.describe(response))
             delay(retryDelayMs)
         }

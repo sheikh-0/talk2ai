@@ -16,8 +16,24 @@ data class TokenUsage(val inputTokens: Long, val outputTokens: Long, val model: 
 }
 
 sealed interface Reply {
-    /** [spoken]: the assistant already read [text] out as it arrived (Dot's messages), so don't say it again. */
-    data class Done(val text: String, val usage: TokenUsage? = null, val spoken: Boolean = false) : Reply
+    /**
+     * [spoken]: the assistant already read [text] out as it arrived (Dot's messages), so don't say
+     * it again. [actions]: what the app should do after saying [text].
+     */
+    data class Done(
+        val text: String,
+        val usage: TokenUsage? = null,
+        val spoken: Boolean = false,
+        val actions: List<AssistantAction> = emptyList(),
+    ) : Reply {
+        companion object {
+            /** A reply from [text] and tool calls; when the model said nothing, the actions are named instead. */
+            fun of(text: String, actions: List<AssistantAction>, usage: TokenUsage?): Reply? {
+                val said = text.trim().ifEmpty { actions.joinToString(". ") { AssistantTools.spokenFallback(it) } }
+                return if (said.isEmpty()) null else Done(said, usage, actions = actions)
+            }
+        }
+    }
 
     /** [message] is short enough to show on the car screen and to be read out. */
     data class Failed(val message: String) : Reply

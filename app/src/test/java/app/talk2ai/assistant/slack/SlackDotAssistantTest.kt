@@ -8,17 +8,13 @@ import app.talk2ai.assistant.Turn
 import app.talk2ai.assistant.http.JsonApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,8 +22,9 @@ import java.io.IOException
 import java.util.Locale
 
 /**
- * A tiny Slack: one workspace with a person and a dot in the user's direct messages. Dot's
- * answers are scripted to appear after a number of history polls, in the chat or in a thread.
+ * A tiny Slack: one workspace with a person and a dot in the user's direct messages. Questions
+ * arrive through [send] (the notification reply); Dot's answers are scripted to appear after a
+ * number of history polls, in the chat or in a thread.
  */
 private class FakeSlack(private val dotIsBot: Boolean = true, private val dotName: String = "paul-dot") : Interceptor {
     data class Scripted(val afterPolls: Int, val text: String, val inThread: Boolean = false)
@@ -58,23 +55,14 @@ private class FakeSlack(private val dotIsBot: Boolean = true, private val dotNam
                 "UBOB" -> """{"ok":true,"user":{"id":"UBOB","name":"bob","is_bot":false,"profile":{"display_name":"Bob"}}}"""
                 else -> """{"ok":true,"user":{"id":"UDOT","name":"$dotName","is_bot":$dotIsBot,"profile":{"real_name":"Dot"}}}"""
             }
-            "chat.postMessage" -> {
-                val json = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
-                val text = json.getValue("text").jsonPrimitive.content
-                posted += text
-                val ts = nextTs()
-                messages += Msg(ts, "UME", text)
-                """{"ok":true,"channel":"D_DOT","ts":"$ts"}"""
-            }
             "conversations.history" -> {
-                polls++
+                if (posted.isNotEmpty()) polls++ // Dot answers only once asked
                 while (script.firstOrNull()?.let { polls >= it.afterPolls } == true) {
                     val s = script.removeFirst()
                     val parent = messages.lastOrNull { it.user == "UME" && it.thread == null }?.ts
                     messages += Msg(nextTs(), "UDOT", s.text, thread = if (s.inThread) parent else null)
                 }
-                val after = q.queryParameter("oldest")!!.toBigDecimal()
-                list(messages.filter { it.thread == null && it.ts.toBigDecimal() > after })
+                list(messages.filter { it.thread == null }.takeLast(20))
             }
             "conversations.replies" -> {
                 val parent = q.queryParameter("ts")!!
@@ -87,9 +75,24 @@ private class FakeSlack(private val dotIsBot: Boolean = true, private val dotNam
     }
 
     private fun list(items: List<Msg>) = """{"ok":true,"messages":[${items.reversed().joinToString(",") { m ->
-        val bot = if (m.user == "UDOT") ""","bot_id":"B1"""" else ""
-        """{"ts":"${m.ts}","user":"${m.user}","text":${JsonPrimitive(m.text)}$bot}"""
+        val latest = messages.lastOrNull { it.thread == m.ts }?.let { ""","latest_reply":"${it.ts}"""" } ?: ""
+        """{"ts":"${m.ts}","user":"${m.user}","text":${JsonPrimitive(m.text)}$latest}"""
     }}]}"""
+
+    /** The Slack app's notification reply: sent as the user. */
+    fun send(names: List<String>, text: String): Boolean {
+        sentTo += names
+        posted += text
+        messages += Msg(nextTs(), "UME", text)
+        return true
+    }
+
+    /** A message already in the chat before the session started. */
+    fun earlier(user: String, text: String) {
+        messages += Msg(nextTs(), user, text)
+    }
+
+    val sentTo = mutableListOf<String>()
 
     fun api() = JsonApi(OkHttpClient.Builder().addInterceptor(this).build())
 }
@@ -97,9 +100,15 @@ private class FakeSlack(private val dotIsBot: Boolean = true, private val dotNam
 class SlackDotAssistantTest {
     private val said = mutableListOf<String>()
 
-    private fun TestScope.dot(slack: FakeSlack, token: String? = "xoxp-test", onSay: () -> Unit = {}) = SlackDotAssistant(
+    private fun TestScope.dot(
+        slack: FakeSlack,
+        token: String? = "xoxp-test",
+        canReply: Boolean = true,
+        onSay: () -> Unit = {},
+    ) = SlackDotAssistant(
         token = { token },
         api = slack.api(),
+        sendAsUser = { names, text -> canReply && slack.send(names, text) },
         announce = {
             said += it
             onSay()
@@ -119,6 +128,7 @@ class SlackDotAssistantTest {
         val reply = dot(slack).reply(question)
 
         assertEquals(listOf("And tomorrow?"), slack.posted)
+        assertEquals(listOf("paul-dot", "Dot"), slack.sentTo)
         assertEquals(listOf("Rain tomorrow, see the forecast"), said)
         assertEquals(Reply.Done("Rain tomorrow, see the forecast", spoken = true), reply)
     }
@@ -176,6 +186,38 @@ class SlackDotAssistantTest {
 
         assertEquals(1, slack.paths.count { it == "auth.test" })
         assertEquals(1, slack.paths.count { it == "conversations.list" })
+    }
+
+    @Test
+    fun `without a bot named dot it talks to the ChatGPT app`() = runTest {
+        val slack = FakeSlack(dotName = "chatgpt").apply { script += FakeSlack.Scripted(1, "Hi, this is your dot answering from the ChatGPT app.") }
+        assertTrue(dot(slack).reply(question) is Reply.Done)
+        assertEquals(listOf("And tomorrow?"), slack.posted)
+    }
+
+    @Test
+    fun `what Dot said before the session started isn't read out`() = runTest {
+        val slack = FakeSlack().apply {
+            earlier("UDOT", "Old news from yesterday, long enough not to be a holding message.")
+            script += FakeSlack.Scripted(1, "Fresh answer, long enough not to be a holding message.")
+        }
+        dot(slack).reply(question)
+        assertEquals(listOf("Fresh answer, long enough not to be a holding message."), said)
+    }
+
+    @Test
+    fun `without a Slack notification to reply to it says so`() = runTest {
+        val slack = FakeSlack()
+        assertEquals(Reply.Failed(SlackDotAssistant.MSG_NO_REPLY_ROUTE), dot(slack, canReply = false).reply(question))
+        assertTrue(slack.posted.isEmpty())
+    }
+
+    @Test
+    fun `an app or bot token is refused before calling Slack`() = runTest {
+        val slack = FakeSlack()
+        assertEquals(Reply.Failed(SlackDotAssistant.MSG_WRONG_TOKEN), dot(slack, token = "xapp-1-A0-123-abc").reply(question))
+        assertEquals(Reply.Failed(SlackDotAssistant.MSG_WRONG_TOKEN), dot(slack, token = "xoxb-123").reply(question))
+        assertTrue(slack.paths.isEmpty())
     }
 
     @Test

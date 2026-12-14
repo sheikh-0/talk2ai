@@ -54,9 +54,10 @@ fun MainScreen(ui: PhoneUi, actions: PhoneActions) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Talk2AI", style = MaterialTheme.typography.headlineMedium)
-            Caption("In the car, open Talk2AI and tap the mic. You can also try it here on the phone.")
+            Caption("In the car, open Talk2AI and tap the big circle. You can also try it here on the phone.")
             TalkCard(ui, actions)
             AssistantCard(ui, actions)
+            ActionsCard(ui, actions)
             VoiceCard(ui, actions)
         }
     }
@@ -128,7 +129,23 @@ private fun statusText(talk: TalkState): String = when (talk.phase) {
 @Composable
 private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
     SectionCard(title = "Voice", icon = R.drawable.ic_voice) {
-        LanguagePicker(ui.language, actions.onSelectLanguage)
+        LanguagePicker(
+            title = "I speak",
+            caption = "The language speech recognition listens for.",
+            options = SpeechLanguage.entries,
+            selected = ui.language,
+            label = { it.label },
+            onSelect = actions.onSelectLanguage,
+        )
+        HorizontalDivider()
+        LanguagePicker(
+            title = "Answers in",
+            caption = "The language the assistant answers and reads in. You can also say \"answer in English\".",
+            options = listOf(null) + SpeechLanguage.entries,
+            selected = ui.answerLanguage,
+            label = { it?.label ?: "Same as I speak" },
+            onSelect = actions.onSelectAnswerLanguage,
+        )
         HorizontalDivider()
         SwitchRow(
             title = "Keep the conversation going",
@@ -148,23 +165,30 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
 }
 
 @Composable
-private fun LanguagePicker(selected: SpeechLanguage, onSelect: (SpeechLanguage) -> Unit) {
+private fun <T> LanguagePicker(
+    title: String,
+    caption: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Language", style = MaterialTheme.typography.titleSmall)
-            Caption("What you speak; answers come back in the same language.")
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Caption(caption)
         }
         Box {
             OutlinedButton(onClick = { open = true }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                Text(selected.label)
+                Text(label(selected))
                 Spacer(Modifier.width(4.dp))
                 Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, modifier = Modifier.size(18.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                SpeechLanguage.entries.forEach { language ->
+                options.forEach { language ->
                     DropdownMenuItem(
-                        text = { Text(language.label) },
+                        text = { Text(label(language)) },
                         onClick = {
                             open = false
                             onSelect(language)

@@ -1,6 +1,6 @@
 # Talk2AI privacy policy
 
-Effective 14 December 2026.
+Effective 15 December 2026.
 
 Talk2AI is a voice assistant for Android Auto. You talk to it in the car and it reads out an answer
 from the AI assistant you chose: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google), or your
@@ -22,11 +22,26 @@ comes back as text and is read out by the phone's text-to-speech engine. The con
 only in memory, so it can be continued, and is gone when you start a new one or the app stops. It is
 never written to storage.
 
-**Dot through Slack.** If you choose Dot, the recognized text of your question is posted as a direct
-message to your dot in your Slack workspace, as you, using a Slack user token you create. The app
-reads that direct-message conversation to find Dot's answers and reads them out. It only reads the
-conversation with your dot (and the names of the people you have direct messages with, to find it),
-and stores nothing from Slack.
+**Dot through Slack (experimental).** If you choose Dot, the recognized text of your question is
+sent to your dot in your Slack workspace, as you, as a reply to the latest Slack notification from
+your dot on the phone. For that, the app asks for notification access. It looks only at the Slack
+app's notifications, keeps in memory the sender name and reply button of the newest ones, and never
+reads, keeps or logs their text; other apps' notifications are ignored. To find Dot's answers, the
+app reads your direct-message conversation with your dot using a Slack user token you create, and
+reads them out. It only reads that conversation (and the names of the people you have direct
+messages with, to find it), and stores nothing from Slack.
+
+**Your location.** With "Share location with the assistant" on (the default) and the location
+permission granted, each question is sent to the AI provider together with the phone's current
+position: the street address Android's geocoder gives for it, and the coordinates. This lets the
+assistant find nearby places and addresses. The app doesn't store or log the location. Turn the
+switch off, or deny the permission, and no location is sent.
+
+**Actions.** When you ask for navigation, the destination is handed to your navigation app (Waze or
+Google Maps). When you ask for music, the app sends the search words, and nothing else, to YouTube
+Music's search to find the song, then asks the YouTube Music app on the phone to play it. Controlling
+YouTube Music uses the notification access you grant; the app doesn't read other apps' notifications
+for this.
 
 **Web search.** When "Search the web" is on, the provider you picked may search the web to answer.
 The search is run by that provider, not by the app.
@@ -49,6 +64,8 @@ included in your Android backup. They contain no conversation content.
 - **Slack**, if you choose Dot: your questions become messages in your Slack workspace, which your
   dot (OpenAI) reads and answers there, under [Slack's privacy policy](https://slack.com/trust/privacy/privacy-policy)
   and your agreement with OpenAI.
+- **YouTube Music (Google)**, if you ask for music: the search words, under
+  [Google's privacy policy](https://policies.google.com/privacy).
 - **Android's speech recognition service**, as described above, when on-device recognition isn't
   available.
 
@@ -59,6 +76,8 @@ and it does not sell or share data.
 
 - **Microphone**: to hear your questions, only while a conversation is running.
 - **Internet**: to reach the AI provider you chose.
+- **Location** (optional): to tell the assistant where the car is, only when you ask something.
+- **Notification access** (optional): to start music in YouTube Music, and for Dot.
 - **Android Auto templates and surface**: to draw the app on the car's screen.
 
 ## Deleting your data

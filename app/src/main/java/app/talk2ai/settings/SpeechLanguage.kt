@@ -11,6 +11,7 @@ enum class SpeechLanguage(val tag: String, val label: String) {
     FRENCH("fr-FR", "French"),
     SPANISH("es-ES", "Spanish"),
     GERMAN("de-DE", "German"),
+    PORTUGUESE("pt-PT", "Portuguese"),
     ;
 
     val locale: Locale get() = Locale.forLanguageTag(tag)

@@ -1,6 +1,7 @@
 package app.talk2ai.assistant.http
 
 import app.talk2ai.assistant.AiModel
+import app.talk2ai.assistant.AssistantTools
 import app.talk2ai.assistant.Provider
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.TokenUsage
@@ -35,17 +36,34 @@ object GeminiProtocol : Protocol {
             put("maxOutputTokens", MAX_OUTPUT_TOKENS)
             putJsonObject("thinkingConfig") { put("thinkingLevel", "low") }
         }
-        if (webSearch) putJsonArray("tools") { addJsonObject { putJsonObject("google_search") {} } }
+        putJsonArray("tools") {
+            addJsonObject {
+                putJsonArray("functionDeclarations") {
+                    AssistantTools.ALL.forEach { spec ->
+                        addJsonObject {
+                            put("name", spec.name)
+                            put("description", spec.description)
+                            put("parametersJsonSchema", AssistantTools.schema(spec))
+                        }
+                    }
+                }
+            }
+            // Gemini 3 and later combine built-in search with function calling.
+            if (webSearch) addJsonObject { putJsonObject("google_search") {} }
+        }
     }
 
     override fun parse(body: JsonObject?, model: AiModel): Reply {
         if (body?.get("promptFeedback").obj()?.get("blockReason").str() != null) return DECLINED
         val candidate = body?.get("candidates").arr().firstOrNull().obj() ?: return Reply.Failed("Gemini gave no answer")
-        val text = candidate["content"].obj()?.get("parts").arr().mapNotNull { it.obj() }
-            .filterNot { it["thought"].bool() }
+        val parts = candidate["content"].obj()?.get("parts").arr().mapNotNull { it.obj() }
+        val text = parts.filterNot { it["thought"].bool() }
             .mapNotNull { it["text"].str() }
             .joinToString("").trim()
-        if (text.isEmpty()) {
+        val actions = parts.mapNotNull { it["functionCall"].obj() }.mapNotNull { call ->
+            call["name"].str()?.let { AssistantTools.action(it, call["args"].obj()) }
+        }
+        if (text.isEmpty() && actions.isEmpty()) {
             return when (candidate["finishReason"].str()) {
                 in BLOCKED -> DECLINED
                 "MAX_TOKENS" -> Reply.Failed("Gemini's answer was cut off")
@@ -54,8 +72,9 @@ object GeminiProtocol : Protocol {
         }
         val usage = body?.get("usageMetadata").obj()
         return Reply.Done(
-            text,
-            TokenUsage(
+            text.ifEmpty { actions.joinToString(". ") { AssistantTools.spokenFallback(it) } },
+            actions = actions,
+            usage = TokenUsage(
                 inputTokens = (usage?.get("promptTokenCount").long() ?: 0) + (usage?.get("toolUsePromptTokenCount").long() ?: 0),
                 // Thinking is billed as output.
                 outputTokens = (usage?.get("candidatesTokenCount").long() ?: 0) + (usage?.get("thoughtsTokenCount").long() ?: 0),
@@ -76,6 +95,9 @@ object GeminiProtocol : Protocol {
             else -> "Gemini API error ${response.status}"
         }
     }
+
+    override fun retryWithoutSearch(response: JsonResponse) =
+        response.status == STATUS_BAD_REQUEST && errorStatus(response) == "INVALID_ARGUMENT" && errorReasons(response).isEmpty()
 
     override fun errorSummary(response: JsonResponse) =
         "HTTP ${response.status} ${errorStatus(response) ?: ""} ${errorReasons(response).joinToString(",")}".trim()

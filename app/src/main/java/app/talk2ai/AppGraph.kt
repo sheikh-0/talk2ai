@@ -1,6 +1,13 @@
 package app.talk2ai
 
+import android.content.ComponentName
 import android.content.Context
+import androidx.car.app.CarContext
+import app.talk2ai.actions.MusicPlayer
+import app.talk2ai.actions.Navigator
+import app.talk2ai.actions.PhoneActionRunner
+import app.talk2ai.actions.YouTubeMusicSearch
+import app.talk2ai.place.PhoneLocation
 import app.talk2ai.assistant.ClaudeAssistant
 import app.talk2ai.assistant.ApiUsageStore
 import app.talk2ai.assistant.Provider
@@ -13,6 +20,7 @@ import app.talk2ai.assistant.http.Protocol
 import app.talk2ai.assistant.LimitedAssistant
 import app.talk2ai.assistant.UsageRecordingAssistant
 import app.talk2ai.assistant.slack.SlackDotAssistant
+import app.talk2ai.assistant.slack.SlackReplyListener
 import app.talk2ai.settings.TalkSettings
 import app.talk2ai.talk.TalkEngine
 import app.talk2ai.voice.AudioFocus
@@ -37,17 +45,28 @@ object AppGraph {
         private set
     lateinit var engine: TalkEngine
         private set
+    lateinit var location: PhoneLocation
+        private set
+
+    /** The car session's context while the app is open on the car screen; set by the car session. */
+    @Volatile
+    var car: CarContext? = null
 
     fun init(context: Context) {
         app = context.applicationContext
         settings = TalkSettings(app)
         usage = ApiUsageStore(app)
         val language = { settings.language.value.label }
+        val answerLanguage = { settings.answerLanguage.value?.label }
+        location = PhoneLocation(app)
+        val place: suspend () -> String? = { if (settings.shareLocation.value) location.describe() else null }
         val claude = ClaudeAssistant(
             apiKey = { settings.apiKey(Provider.CLAUDE) },
             model = { settings.model(Provider.CLAUDE) },
             languageName = language,
             webSearch = settings.webSearch::value,
+            answerLanguageName = answerLanguage,
+            place = place,
             onError = { e -> Log.w(TAG, "Claude call failed: ${causes(e)}") },
         )
         val api = JsonApi()
@@ -57,13 +76,16 @@ object AppGraph {
             model = { settings.model(protocol.provider) },
             languageName = language,
             webSearch = settings.webSearch::value,
+            answerLanguageName = answerLanguage,
+            place = place,
             api = api,
             onError = { Log.w(TAG, "Call failed: $it") },
         )
-        val voice = Speaker(app) { settings.language.value.locale }
+        val voice = Speaker(app) { settings.voiceLanguage.locale }
         val dot = SlackDotAssistant(
             token = { settings.apiKey(Provider.DOT) },
             api = api,
+            sendAsUser = { names, text -> SlackReplyListener.send(app, names, text) },
             announce = voice::say,
             onError = { Log.w(TAG, "Dot: $it") },
         )
@@ -86,6 +108,12 @@ object AppGraph {
             voice = voice,
             focus = AudioFocus(app),
             followUp = settings.followUp::value,
+            actions = PhoneActionRunner(
+                settings = settings,
+                navigator = Navigator(app) { car },
+                music = MusicPlayer(app, ComponentName(app, SlackReplyListener::class.java)),
+                search = YouTubeMusicSearch(api),
+            ),
         )
         // Each step of the conversation, for logcat; never the words.
         scope.launch {
