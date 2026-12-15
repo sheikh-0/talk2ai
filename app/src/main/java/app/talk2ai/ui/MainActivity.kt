@@ -6,7 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
+import app.talk2ai.wake.DriveService
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -16,7 +16,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
@@ -38,6 +37,16 @@ class MainActivity : ComponentActivity() {
         micAllowed.value = granted
     }
 
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startDrive() }
+
+    private fun startDrive() {
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, DriveService::class.java))
+        } catch (_: IllegalStateException) {
+            DriveService.error.value = "Start drive mode while the phone app is visible."
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -49,8 +58,17 @@ class MainActivity : ComponentActivity() {
             onStop = engine::stop,
             onNewConversation = engine::newConversation,
             onAllowMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
-            onSelectProvider = settings::setProvider,
-            onSaveApiKey = settings::setApiKey,
+            onSelectProvider = {
+                if (it != settings.provider.value) {
+                    engine.newConversation()
+                    settings.setProvider(it)
+                    AppGraph.resetProvider()
+                }
+            },
+            onSaveApiKey = { provider, key ->
+                engine.newConversation()
+                settings.setApiKey(provider, key)
+            },
             onSelectModel = settings::setModel,
             onWebSearch = settings::setWebSearch,
             onSelectLimit = settings::setMonthlyLimit,
@@ -64,16 +82,26 @@ class MainActivity : ComponentActivity() {
             onEndWord = settings::setEndWord,
             onLiveVoice = settings::setLiveVoice,
             onSelectLiveModel = settings::setLiveModel,
-            onSaveProfile = settings::setProfile,
+            onNamedWake = settings::setNamedWake,
+            onDrive = { enabled ->
+                if (!enabled) stopService(Intent(this, DriveService::class.java))
+                else if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED) startDrive()
+                else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            },
+            onSecondLanguage = settings::setSecondLanguage,
+            onForget = { engine.newConversation(); settings.saveFact(it, null) },
+            onSaveProfile = { engine.newConversation(); settings.setProfile(it) },
             onAllowLocation = {
                 askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             },
         )
-        val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            dynamicDarkColorScheme(this)
-        } else {
-            darkColorScheme(primary = Color(FALLBACK_PRIMARY))
-        }
+        val colors = darkColorScheme(
+            primary = Color(0xFF8ADFD0), background = Color(0xFF0A1016),
+            surface = Color(0xFF101820), surfaceContainerLow = Color(0xFF141E27),
+            surfaceContainer = Color(0xFF18252E), onSurfaceVariant = Color(0xFFB7C7D3),
+            primaryContainer = Color(0xFF143D3B), onPrimaryContainer = Color(0xFFB6FFF0),
+        )
         setContent {
             val talk by engine.state.collectAsStateWithLifecycle()
             val mic by micAllowed.collectAsStateWithLifecycle()
@@ -93,9 +121,17 @@ class MainActivity : ComponentActivity() {
             val liveVoice by settings.liveVoice.collectAsStateWithLifecycle()
             val liveModel by settings.liveModel.collectAsStateWithLifecycle()
             val profile by settings.profile.collectAsStateWithLifecycle()
+            val namedWake by settings.namedWake.collectAsStateWithLifecycle()
+            val conversationProvider by AppGraph.conversationProvider.collectAsStateWithLifecycle()
+            val drive by DriveService.active.collectAsStateWithLifecycle()
+            val error by DriveService.error.collectAsStateWithLifecycle()
+            val facts by settings.facts.collectAsStateWithLifecycle()
+            val second by settings.secondLanguage.collectAsStateWithLifecycle()
             val ui = PhoneUi(
                 talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
                 shareLocation, location, answerLanguage, endWord, liveVoice = liveVoice, liveModel = liveModel, profile = profile,
+                namedWake = namedWake, conversationProvider = conversationProvider,
+                facts = facts, drive = drive, driveError = error, secondLanguage = second,
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }
@@ -134,6 +170,5 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "MainActivity"
         const val ACTION_TTS_SETTINGS = "com.android.settings.TTS_SETTINGS"
-        const val FALLBACK_PRIMARY = 0xFF7CD4FF
     }
 }

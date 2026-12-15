@@ -11,6 +11,7 @@ import kotlin.math.sin
 data class OrbMotion(
     /** The mark's size relative to its resting size. */
     val scale: Float = 1f,
+    val speaking: Boolean = false,
     /** The mark's rotation in degrees. */
     val rotation: Float = 0f,
     /** Listening: how far out the outgoing wave is (0 to 1), else null. */
@@ -27,11 +28,11 @@ data class OrbMotion(
                 scale = 1f + BREATH * wave(timeMs, BREATH_PERIOD_MS),
                 wave = (timeMs % WAVE_PERIOD_MS) / WAVE_PERIOD_MS.toFloat(),
             )
-            TalkState.Phase.THINKING -> OrbMotion(
+            TalkState.Phase.CONNECTING, TalkState.Phase.THINKING -> OrbMotion(
                 rotation = (timeMs % TURN_PERIOD_MS) * FULL_TURN / TURN_PERIOD_MS,
                 arcStart = (timeMs % ARC_PERIOD_MS) * FULL_TURN / ARC_PERIOD_MS,
             )
-            TalkState.Phase.SPEAKING -> OrbMotion(scale = 1f + PULSE * wave(timeMs, PULSE_PERIOD_MS))
+            TalkState.Phase.SPEAKING -> OrbMotion(speaking = true, scale = 1f + PULSE * wave(timeMs, PULSE_PERIOD_MS))
         }
 
         /** A sine from -1 to 1 with the given period. */
@@ -43,8 +44,8 @@ data class OrbMotion(
         private const val BREATH_PERIOD_MS = 1600L
         private const val WAVE_PERIOD_MS = 1600L
         private const val TURN_PERIOD_MS = 4000L
-        private const val ARC_PERIOD_MS = 1200L
-        private const val PULSE = 0.09f
-        private const val PULSE_PERIOD_MS = 420L
+        private const val ARC_PERIOD_MS = 1800L
+        private const val PULSE = 0.072f
+        private const val PULSE_PERIOD_MS = 480L
     }
 }

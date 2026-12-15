@@ -1,0 +1,6 @@
+Vosk US English small model 0.15 by Alpha Cephei. Distributed unchanged.
+https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+SHA-256 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
+Vosk, model and JNA (Apache license option) under Apache License 2.0.
+Simple Icons v13.21.0 OpenAI, Claude and Google Gemini outlines (CC0).
+https://github.com/simple-icons/simple-icons/tree/13.21.0/icons

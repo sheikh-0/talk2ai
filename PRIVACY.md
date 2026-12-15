@@ -10,6 +10,8 @@ own, collects no analytics, and keeps no record of your conversations.
 
 ## What the app handles
 
+**Drive mode and wake phrases.** When you enable drive mode, the phone microphone listens for wake phrases using an offline Vosk model. This continues while locked until you stop the mode, Android stops the service or eight hours elapse. Wake audio is processed in memory and is neither saved nor sent to a provider. The wake detector pauses during a conversation. A detected phrase starts a conversation through the default provider or, if enabled, the assistant named in the wake phrase. As with other speech recognition, false triggers are possible. Stop the mode from the phone or notification.
+
 **Your voice.** While a conversation is running, the app records from the car's microphone (or the
 phone's) and passes the audio to Android's speech recognizer to turn it into text. When the phone
 supports on-device recognition, that happens on the phone. If it doesn't, Android's default speech
@@ -39,15 +41,15 @@ app reads your direct-message conversation with your dot using a Slack user toke
 reads them out. It only reads that conversation (and the names of the people you have direct
 messages with, to find it), and stores nothing from Slack.
 
-**Your location.** With "Share location with the assistant" on (the default) and the location
-permission granted, each question is sent to the AI provider together with the phone's current
-position: the street address Android's geocoder gives for it, and the coordinates. This lets the
+**Your location.** With "Share location with the assistant" on and permission granted, the app may send a recent position with a text request or at live session setup, including the street address Android's geocoder gives for it, and the coordinates. This lets the
 assistant find nearby places and addresses. The app doesn't store or log the location. Turn the
 switch off, or deny the permission, and no location is sent.
 
 **About you.** If you write something in "About you" (for example your home address or the music you
 like), it is stored only on the phone, outside backups, and sent to the AI provider you chose with
 each question, so the assistant can use it. Clear the text to stop sending it.
+
+**Saved facts.** Explicit requests to remember facts can add or replace entries in local app preferences excluded from backups. They are included with the profile when talking to a selected AI provider other than Dot. Provider changes clear recent conversation text. Facts remain across provider changes and restarts. Remove individual facts in About you or by asking the assistant to forget them. The separate profile note must be edited manually. Removing local information does not retract data already sent to a provider.
 
 **Actions.** When you ask for navigation, the destination is handed to your navigation app (Waze or
 Google Maps). When you ask for music, the app sends the search words, and nothing else, to YouTube
@@ -86,7 +88,8 @@ and it does not sell or share data.
 
 ## Permissions
 
-- **Microphone**: to hear your questions, only while a conversation is running.
+- The **microphone** hears questions, address confirmations and wake phrases when drive mode is enabled.
+- **Notifications and a microphone foreground service** provide the drive-mode indicator and stop action. A wake lock keeps detection running while the screen is off.
 - **Internet**: to reach the AI provider you chose.
 - **Location** (optional): to tell the assistant where the car is, only when you ask something.
 - **Notification access** (optional): to start music in YouTube Music, and for Dot.
@@ -94,7 +97,7 @@ and it does not sell or share data.
 
 ## Deleting your data
 
-Remove a key in the app, or uninstall the app, which deletes everything it stored on the phone. Data
+Remove keys, saved facts and profile text separately in the app, or uninstall to remove all local data. Data
 held by an AI provider is managed through your account with that provider.
 
 ## Children

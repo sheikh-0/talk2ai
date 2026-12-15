@@ -18,6 +18,7 @@ interface Listener {
 /** Speaks [text] aloud and returns once it has been said (or stopped). */
 fun interface Voice {
     suspend fun say(text: String)
+    suspend fun readBack(text: String): Boolean { say(text); return true }
 }
 
 /** Exclusive audio for the length of a conversation, so music pauses while talking. */

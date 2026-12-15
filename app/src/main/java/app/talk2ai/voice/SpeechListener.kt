@@ -44,9 +44,20 @@ class SpeechListener(
     private val onDevice: () -> Boolean = { true },
     /** Whether saying "over" ends the turn at once. */
     private val endWord: () -> Boolean = { false },
+    private val secondLanguage: () -> Locale? = { null },
 ) : Listener {
 
-    override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard = coroutineScope {
+    override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard {
+        val other = secondLanguage()?.takeIf { it.language != language().language }
+        val mixed = other != null && android.os.Build.VERSION.SDK_INT >= 34
+        val heard = recognize(followUp, onPartial, if (mixed) other else null)
+        if (mixed && (heard == LANGUAGE_MISSING || heard == UNSUPPORTED)) {
+            return recognize(followUp, onPartial, null)
+        }
+        return heard
+    }
+
+    private suspend fun recognize(followUp: Boolean, onPartial: (String) -> Unit, other: Locale?): Heard = coroutineScope {
         val stream = try {
             withContext(Dispatchers.IO) { input.open() }
         } catch (e: MicrophoneException) {
@@ -58,7 +69,7 @@ class SpeechListener(
         val (readSide, writeSide) = ParcelFileDescriptor.createPipe()
         val result = CompletableDeferred<Heard>()
         var recognizer: SpeechRecognizer? = null
-        val intent = intent(readSide)
+        val intent = intent(readSide, other)
         val callbacks = Callbacks(result, onPartial, endWord())
         try {
             recognizer = withContext(Dispatchers.Main) {
@@ -132,9 +143,14 @@ class SpeechListener(
         }
     }
 
-    private fun intent(audio: ParcelFileDescriptor) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+    private fun intent(audio: ParcelFileDescriptor, other: Locale?) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, language().toLanguageTag())
+        if (android.os.Build.VERSION.SDK_INT >= 34 && other != null) {
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_QUICK_RESPONSE)
+            putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                arrayListOf(language().toLanguageTag(), other.toLanguageTag()))
+        }
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audio)
@@ -200,14 +216,14 @@ class SpeechListener(
 
         override fun onEndOfSegmentedSession() {
             Log.d(TAG, "End of session: ${segments.size} segments, last partial ${lastPartial?.length ?: 0}")
-            finish(segments.joinToString(" ").takeIf(String::isNotBlank))
+            finish(null)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = firstText(partialResults)?.takeIf(String::isNotBlank) ?: return
             main.removeCallbacks(pauseDone) // still talking
             lastPartial = text
-            val sofar = (segments + text).joinToString(" ")
+            val sofar = mergeSpeech(segments, text)
             onPartial(sofar)
             checkEndWord(sofar)
         }
@@ -217,7 +233,7 @@ class SpeechListener(
             main.removeCallbacks(pauseDone)
             main.removeCallbacks(overDone)
             val heard = text?.takeIf(String::isNotBlank)
-                ?: (segments + listOfNotNull(lastPartial)).joinToString(" ").takeIf(String::isNotBlank)
+                ?: mergeSpeech(segments, lastPartial).takeIf(String::isNotBlank)
             result.complete(if (heard == null) Heard.Silence else Heard.Speech(heard))
         }
 
@@ -254,6 +270,7 @@ class SpeechListener(
         private const val OVERALL_TIMEOUT_MS = 60_000L
         private const val PAUSE_DONE_MS = 1_500L
         private const val END_WORD_GRACE_MS = 400L
+        private val UNSUPPORTED = Heard.Failed("Speech recognition doesn't support this language")
         private val LANGUAGE_MISSING = Heard.Failed("Downloading speech recognition for this language. Try again in a minute")
 
         /** What a recognizer error means for the conversation. */
@@ -264,7 +281,7 @@ class SpeechListener(
             SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
             -> Heard.Failed("Speech recognition needs a connection")
             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE_MISSING
-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> Heard.Failed("Speech recognition doesn't support this language")
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> UNSUPPORTED
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> Heard.Failed("Speech recognition is busy")
             else -> Heard.Failed("Speech recognition error $error")
         }

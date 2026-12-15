@@ -5,3 +5,9 @@
 # annotation that isn't on the runtime classpath.
 -dontwarn com.google.auto.value.AutoValue
 -dontwarn com.google.auto.value.AutoValue$Builder
+
+# Native runtime uses JNI class names.
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.swing.**

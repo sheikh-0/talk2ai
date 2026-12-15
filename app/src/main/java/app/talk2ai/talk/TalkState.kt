@@ -14,7 +14,7 @@ data class TalkState(
     /** Why the last conversation stopped, when it wasn't simply finished. */
     val message: String? = null,
 ) {
-    enum class Phase { IDLE, LISTENING, THINKING, SPEAKING }
+    enum class Phase { IDLE, CONNECTING, LISTENING, THINKING, SPEAKING }
 
     val active: Boolean get() = phase != Phase.IDLE
 }

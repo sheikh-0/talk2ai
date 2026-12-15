@@ -23,6 +23,9 @@ interface LiveEvents {
 
     fun speaking()
 
+    /** Display an in-progress answer without committing a potentially cancelled response. */
+    fun previewAnswer(text: String) {}
+
     /** What the user is saying, as recognized so far. */
     fun partial(text: String)
 

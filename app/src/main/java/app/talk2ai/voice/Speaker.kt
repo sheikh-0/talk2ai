@@ -25,26 +25,37 @@ class Speaker(private val context: Context, private val language: () -> Locale) 
     private val nextId = AtomicInteger()
 
     override suspend fun say(text: String) {
-        val tts = ready() ?: return
-        val chunks = SpokenText.chunks(text, TextToSpeech.getMaxSpeechInputLength() - 1)
-        if (chunks.isEmpty()) return
-        val result = withContext(Dispatchers.Main) {
-            val status = tts.setLanguage(language())
-            if (status < TextToSpeech.LANG_AVAILABLE) Log.w(TAG, "No voice installed for ${language().toLanguageTag()}")
-            var last: CompletableDeferred<Boolean>? = null
-            chunks.forEachIndexed { i, chunk ->
-                val id = "u${nextId.incrementAndGet()}"
-                last = CompletableDeferred<Boolean>().also { pending[id] = it }
-                tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+        speak(text, strict = false)
+    }
+
+    override suspend fun readBack(text: String) = speak(text, strict = true)
+
+    private suspend fun speak(text: String, strict: Boolean): Boolean {
+        val tts = kotlinx.coroutines.withTimeoutOrNull(5_000L) { ready() } ?: return false
+        for (part in SpokenText.parts(text, language())) {
+            if (tts.setLanguage(part.locale) < TextToSpeech.LANG_AVAILABLE) {
+                if (strict) return false
+                tts.setLanguage(language())
             }
-            last
+            for (chunk in SpokenText.chunks(part.text, TextToSpeech.getMaxSpeechInputLength() - 1)) {
+                val id = "u${nextId.incrementAndGet()}"
+                val result = CompletableDeferred<Boolean>()
+                pending[id] = result
+                try {
+                    if (tts.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) return false
+                    if (kotlinx.coroutines.withTimeoutOrNull(90_000L) { result.await() } != true) {
+                        tts.stop()
+                        return false
+                    }
+                } catch (e: CancellationException) {
+                    tts.stop()
+                    throw e
+                } finally {
+                    pending.remove(id)
+                }
+            }
         }
-        try {
-            result?.await()
-        } catch (e: CancellationException) {
-            withContext(Dispatchers.Main) { tts.stop() }
-            throw e
-        }
+        return text.isNotBlank()
     }
 
     private suspend fun ready(): TextToSpeech? = withContext(Dispatchers.Main) {

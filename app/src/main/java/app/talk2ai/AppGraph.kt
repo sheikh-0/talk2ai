@@ -35,7 +35,12 @@ import app.talk2ai.voice.AudioInput
 import app.talk2ai.voice.Speaker
 import app.talk2ai.voice.SpeechListener
 import android.util.Log
+import app.talk2ai.wake.DriveService
+import app.talk2ai.voice.CarMicInput
+import app.talk2ai.voice.CuedInput
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -46,6 +51,9 @@ import kotlinx.coroutines.launch
  */
 object AppGraph {
     private lateinit var app: Context
+    private val selected = MutableStateFlow(Provider.DEFAULT)
+    val conversationProvider = selected.asStateFlow()
+    fun resetProvider() { selected.value = settings.provider.value }
     lateinit var settings: TalkSettings
         private set
     lateinit var usage: ApiUsageStore
@@ -65,10 +73,11 @@ object AppGraph {
     fun init(context: Context) {
         app = context.applicationContext
         settings = TalkSettings(app)
+        resetProvider()
         usage = ApiUsageStore(app)
         val language = { settings.language.value.label }
         val answerLanguage = { settings.answerLanguage.value?.label }
-        val about = AssistantPrompt.About(profile = { settings.profile.value }, endWord = { settings.endWord.value })
+        val about = AssistantPrompt.About(profile = { settings.about() }, endWord = { settings.endWord.value })
         location = PhoneLocation(app)
         val place: suspend () -> String? = { if (settings.shareLocation.value) location.describe() else null }
         val claude = ClaudeAssistant(
@@ -103,7 +112,7 @@ object AppGraph {
             onError = { Log.w(TAG, "Dot: $it") },
         )
         val routed = RoutingAssistant(
-            provider = settings.provider::value,
+            provider = selected::value,
             assistants = mapOf(
                 Provider.CLAUDE to claude,
                 Provider.CHATGPT to http(OpenAiProtocol),
@@ -112,7 +121,7 @@ object AppGraph {
             ),
         )
         // The monthly limit covers the metered providers; Dot runs on the user's ChatGPT plan.
-        val blocked = { if (settings.provider.value.metered) limitMessage() else null }
+        val blocked = { if (selected.value.metered) limitMessage() else null }
         val assistant = LimitedAssistant(UsageRecordingAssistant(TracingAssistant(routed), usage::add), blocked)
         val scope = MainScope()
         engine = TalkEngine(
@@ -129,7 +138,7 @@ object AppGraph {
             ),
         )
         // ChatGPT's voice mode looks things up through the text model, which can search the web.
-        val lookUp = UsageRecordingAssistant(TracingAssistant(http(OpenAiProtocol) { true }), usage::add)
+        val lookUp = UsageRecordingAssistant(TracingAssistant(http(OpenAiProtocol)), usage::add)
         val liveClient = OkHttpClient.Builder().pingInterval(LIVE_PING_S, TimeUnit.SECONDS).build()
         liveConversation = { input ->
             settings.apiKey(Provider.CHATGPT)?.takeIf(String::isNotBlank)?.let { key ->
@@ -141,17 +150,21 @@ object AppGraph {
                         AssistantPrompt.system(
                             today = LocalDate.now(),
                             languageName = language(),
-                            webSearch = false,
+                            webSearch = settings.webSearch.value,
                             place = place(),
                             answerLanguageName = answerLanguage(),
-                            profile = settings.profile.value,
+                            profile = settings.about(),
                             live = true,
                             earlier = history,
                         )
                     },
                     input = input,
+                    searchEnabled = settings.webSearch::value,
                     followUp = settings.followUp::value,
-                    lookUp = { question -> (lookUp.reply(listOf(Turn.user(question))) as? Reply.Done)?.text },
+                    lookUp = { question ->
+                        if (!settings.webSearch.value || limitMessage() != null) null
+                        else (lookUp.reply(listOf(Turn.user(question))) as? Reply.Done)?.text
+                    },
                     blocked = ::limitMessage,
                     onUsage = usage::add,
                 )
@@ -159,7 +172,7 @@ object AppGraph {
         }
         // Each step of the conversation, for logcat; never the words.
         scope.launch {
-            engine.state.map { "${it.phase}${if (it.followUp) " (follow-up)" else ""} ${it.message ?: ""}" }
+            engine.state.map { "${it.phase}${if (it.followUp) " (follow-up)" else ""}" }
                 .distinctUntilChanged()
                 .collect { Log.d(TAG, it.trim()) }
         }
@@ -171,14 +184,36 @@ object AppGraph {
      * what's missing.
      */
     fun talk(input: AudioInput) {
-        val live = settings.provider.value == Provider.CHATGPT && settings.liveVoice.value && limitMessage() == null
-        val conversation = if (live) liveConversation(input) else null
-        if (conversation != null) engine.startLive(conversation) else engine.start(listener(input))
+        if (!DriveService.request(input)) startTurn(input)
+    }
+
+    private var carTurn = false
+    fun disconnect(context: CarContext) {
+        if (car !== context) return
+        car = null
+        if (carTurn) engine.stop()
+    }
+
+    fun startTurn(input: AudioInput, wake: Boolean = false, override: Provider? = null) {
+        if (engine.state.value.active) return
+        val provider = override ?: settings.provider.value
+        if (selected.value != provider) {
+            engine.newConversation()
+            selected.value = provider
+        }
+        carTurn = input is CarMicInput || (wake && car != null)
+        val source = if (wake) CuedInput(input) else input
+        val live = provider == Provider.CHATGPT && settings.liveVoice.value && limitMessage() == null
+        val conversation = if (live) liveConversation(source) else null
+        val requireFocus = carTurn || wake
+        if (conversation != null) engine.startLive(listener(input), requireFocus, conversation)
+        else engine.start(listener(source), requireFocus)
     }
 
     /** Listens on [input] in the chosen speech language. */
     fun listener(input: AudioInput, onDevice: () -> Boolean = { true }) =
-        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value)
+        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value,
+            secondLanguage = { settings.secondLanguage.value?.locale })
 
     private const val TAG = "Talk2AI"
     private const val LIVE_PING_S = 20L

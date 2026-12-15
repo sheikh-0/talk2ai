@@ -13,6 +13,8 @@ import app.talk2ai.voice.AudioStream
 import app.talk2ai.voice.MicrophoneException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,6 +52,7 @@ class RealtimeConversation(
     /** Why the conversation may not go on (the monthly limit), or null. */
     private val blocked: () -> String?,
     private val onUsage: (TokenUsage) -> Unit,
+    private val searchEnabled: () -> Boolean = { true },
 ) : LiveConversation {
 
     private sealed interface Message {
@@ -64,6 +67,7 @@ class RealtimeConversation(
     private var muted = false
 
     override suspend fun run(history: List<Turn>, events: LiveEvents): String? = coroutineScope {
+        val prompt = async { instructions(history) }
         val socket = client.newWebSocket(
             Request.Builder().url(RealtimeProtocol.URL + model.id).header("Authorization", "Bearer $key").build(),
             Listener(),
@@ -77,7 +81,23 @@ class RealtimeConversation(
                 else -> return@coroutineScope MSG_UNREACHABLE
             }
             Log.d(TAG, "Live: connected, ${model.id}")
-            socket.send(RealtimeProtocol.sessionUpdate(model, instructions(history)).toString())
+            if (!socket.send(RealtimeProtocol.sessionUpdate(prompt.await(), searchEnabled()).toString())) return@coroutineScope MSG_FAILED
+            val ready = withTimeoutOrNull(CONNECT_MS) {
+                var ready = false
+                while (!ready) {
+                    when (val message = messages.receive()) {
+                        is Message.Closed -> return@withTimeoutOrNull false
+                        is Message.Event -> when (RealtimeProtocol.parse(message.text, model)) {
+                            LiveEvent.Ready -> ready = true
+                            is LiveEvent.Failed -> return@withTimeoutOrNull false
+                            else -> Unit
+                        }
+                        else -> Unit
+                    }
+                }
+                true
+            }
+            if (ready != true) return@coroutineScope MSG_FAILED
             val stream = try {
                 input.open()
             } catch (e: MicrophoneException) {
@@ -86,6 +106,7 @@ class RealtimeConversation(
             mic = launch(Dispatchers.IO) { pump(stream, socket) }
             Talk(socket, out, events).run()
         } finally {
+            prompt.cancel()
             mic?.cancel()
             socket.close(NORMAL_CLOSURE, null)
             out.close()
@@ -102,9 +123,10 @@ class RealtimeConversation(
         private var heardAnything = false
         private var partial = ""
         private var speaking = false
-        private var awaitingTranscript = false
+        private var waiting = false
+        private val turns = LiveTurns(events)
         private var pendingSaid: String? = null
-        private val calls = mutableListOf<LiveEvent.Call>()
+        private val calls = LiveCalls()
         private var endAfterReply = false
         private var outcome: String? = null
 
@@ -131,7 +153,7 @@ class RealtimeConversation(
 
         private fun finishQuietly(): String? {
             Log.d(TAG, "Live: quiet, ending")
-            flushSaid()
+            if (speaking || waiting) return MSG_FAILED
             return if (heardAnything) null else TalkEngine.MSG_NOTHING_HEARD
         }
 
@@ -139,25 +161,24 @@ class RealtimeConversation(
         private suspend fun handle(event: LiveEvent): String? {
             when (event) {
                 LiveEvent.SpeechStarted -> {
-                    deadline = null
+                    deadline = SystemClock.elapsedRealtime() + 60_000L
+                    waiting = true
+                    calls.newTurn()
                     heardAnything = true
                     partial = ""
-                    flushSaid()
+                    pendingSaid = null
                     events.listening()
                 }
-                LiveEvent.SpeechStopped -> {
-                    awaitingTranscript = true
+                is LiveEvent.SpeechStopped -> {
+                    turns.stopped(event.id)
+                    deadline = SystemClock.elapsedRealtime() + 45_000L
                     events.thinking()
                 }
                 is LiveEvent.HeardPartial -> {
                     partial += event.delta
                     events.partial(partial)
                 }
-                is LiveEvent.Heard -> {
-                    events.heard(event.text)
-                    awaitingTranscript = false
-                    flushSaid()
-                }
+                is LiveEvent.Heard -> turns.heard(event)
                 is LiveEvent.Audio -> {
                     if (!speaking) {
                         speaking = true
@@ -166,8 +187,11 @@ class RealtimeConversation(
                     }
                     out.play(event.pcm)
                 }
-                is LiveEvent.Said -> if (awaitingTranscript) pendingSaid = event.text else events.said(event.text)
-                is LiveEvent.Call -> calls += event
+                is LiveEvent.Said -> {
+                    pendingSaid = event.text
+                    if (speaking) events.previewAnswer(event.text)
+                }
+                is LiveEvent.Call, LiveEvent.Ready -> Unit
                 is LiveEvent.ResponseDone -> return responseDone(event)
                 is LiveEvent.Failed -> {
                     // Most errors concern one request and the session goes on; some end it.
@@ -181,19 +205,32 @@ class RealtimeConversation(
 
         private suspend fun responseDone(done: LiveEvent.ResponseDone): String? {
             done.usage?.let(onUsage)
-            Log.d(TAG, "Live: response ${done.status}${done.reason?.let { " ($it)" } ?: ""}, ${calls.size} tool calls")
-            if (done.status == "failed") return MSG_FAILED
-            if (calls.isNotEmpty()) {
-                // Tool results go back to the model, which then says what happened.
-                val pending = calls.toList()
-                calls.clear()
-                pending.forEach { call -> socket.send(RealtimeProtocol.functionOutput(call.callId, result(call)).toString()) }
-                socket.send(RealtimeProtocol.responseCreate().toString())
+            if (done.status != "completed") return MSG_FAILED
+            if (done.calls.isNotEmpty()) {
+                if (!calls.accept(done)) return MSG_FAILED
+                muted = true
+                pendingSaid = null
+                for (call in done.calls) {
+                    currentCoroutineContext().ensureActive()
+                    blocked()?.let { return it }
+                    val result = result(call)
+                    // The engine closes the live mic and performs a local destination readback.
+                    if (call.name == "navigate" && endAfterReply) {
+                        out.awaitPlayed()
+                        return outcome ?: ""
+                    }
+                    if (!socket.send(RealtimeProtocol.functionOutput(call.callId, result).toString())) return MSG_FAILED
+                }
+                blocked()?.let { return it }
+                if (!socket.send(RealtimeProtocol.responseCreate().toString())) return MSG_FAILED
+                deadline = SystemClock.elapsedRealtime() + 45_000L
                 return null
             }
             out.awaitPlayed()
             speaking = false
-            flushSaid()
+            pendingSaid?.let(turns::answered)
+            pendingSaid = null
+            waiting = false
             blocked()?.let { return it }
             if (endAfterReply) return outcome ?: ""
             if (!followUp()) return ""
@@ -207,13 +244,14 @@ class RealtimeConversation(
         /** Runs a tool call; returns what the model is told. */
         private suspend fun result(call: LiveEvent.Call): String {
             if (call.name == RealtimeProtocol.LOOK_UP) {
+                if (!searchEnabled()) return "Web search is off. Do not retry."
                 val question = (call.arguments?.get("question") as? JsonPrimitive)?.contentOrNull
                 Log.d(TAG, "Live: looking something up")
                 return question?.let { lookUp(it) } ?: "The lookup failed; say you couldn't find out."
             }
             val action = RealtimeProtocol.action(call) ?: return "Unknown tool."
             val problem = events.act(action)
-            if (!action.isSetting) {
+            if (!action.isSetting || action is app.talk2ai.assistant.AssistantAction.Forget) {
                 // Navigation or music takes over: confirm briefly and end.
                 endAfterReply = true
                 outcome = problem
@@ -222,10 +260,6 @@ class RealtimeConversation(
                 ?: "Done. Confirm in a few words, in the user's language."
         }
 
-        private fun flushSaid() {
-            pendingSaid?.let(events::said)
-            pendingSaid = null
-        }
     }
 
     /** Streams the microphone to the model in 100 ms pieces, at 24 kHz, except while muted. */
@@ -252,6 +286,7 @@ class RealtimeConversation(
                 }
             }
         } catch (e: IOException) {
+            messages.trySend(Message.Closed(MSG_FAILED))
             Log.d(TAG, "Live: microphone failed: ${e.javaClass.simpleName}")
         } finally {
             stream.close()

@@ -43,8 +43,8 @@ class PhoneLocation(private val context: Context) {
         val recent = PROVIDERS.filter(manager::isProviderEnabled)
             .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
             .maxByOrNull { it.elapsedRealtimeNanos }
-        if (recent != null && ageMs(recent) < FRESH_MS) return recent
-        val provider = PROVIDERS.firstOrNull(manager::isProviderEnabled) ?: return recent
+        if (recent != null && usable(recent)) return recent
+        val provider = PROVIDERS.firstOrNull(manager::isProviderEnabled) ?: return null
         val fresh = withTimeoutOrNull(FIX_TIMEOUT_MS) {
             suspendCancellableCoroutine { cont ->
                 val cancel = android.os.CancellationSignal()
@@ -52,7 +52,7 @@ class PhoneLocation(private val context: Context) {
                 manager.getCurrentLocation(provider, cancel, ContextCompat.getMainExecutor(context)) { cont.resume(it) }
             }
         }
-        return fresh ?: recent.also { Log.d(TAG, "Location: no fresh fix") }
+        return fresh?.takeIf(::usable) ?: null.also { Log.d(TAG, "Location: no fresh fix") }
     }
 
     private suspend fun address(location: Location): Address? = withContext(Dispatchers.IO) {
@@ -69,6 +69,8 @@ class PhoneLocation(private val context: Context) {
             )
         }
     }
+
+    private fun usable(location: Location) = ageMs(location) in 0 until FRESH_MS && location.hasAccuracy() && location.accuracy <= 250f
 
     private fun ageMs(location: Location) =
         (android.os.SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / NANOS_PER_MS

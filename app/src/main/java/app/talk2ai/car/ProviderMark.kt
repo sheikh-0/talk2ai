@@ -1,132 +1,107 @@
 package app.talk2ai.car
 
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Shader
-import androidx.core.graphics.withRotation
+import android.graphics.*
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.PathParser
+import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
 import app.talk2ai.assistant.Provider
-import app.talk2ai.car.OrbMotion.Companion.FULL_TURN
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * Each assistant's mark, drawn in code in its brand colours so the driver sees at a glance who
- * is answering. These are simple look-alikes, not the companies' logo files. Not thread-safe.
- */
+/** Render in local, 24-unit coordinates so shaders and artwork can be reused at any surface density. */
 internal class ProviderMark {
+    private val openAI = PathParser.createPathFromPathData(MarkPaths.OPENAI)
+    private val claude = PathParser.createPathFromPathData(MarkPaths.CLAUDE)
+    private val gemini = PathParser.createPathFromPathData(MarkPaths.GOOGLEGEMINI)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val path = Path()
-    private val oval = RectF()
-    private var gradientRadius = 0f
-    private var gradient: LinearGradient? = null
-
-    /** Draws [provider]'s mark centred on (cx, cy), fitting in [r], with [alpha] (0-255). */
-    fun draw(canvas: Canvas, provider: Provider, cx: Float, cy: Float, r: Float, alpha: Int) {
-        when (provider) {
-            Provider.CLAUDE -> burst(canvas, cx, cy, r, alpha)
-            Provider.CHATGPT -> knot(canvas, cx, cy, r, alpha)
-            Provider.GEMINI -> sparkle(canvas, cx, cy, r, alpha)
-            Provider.DOT -> dot(canvas, cx, cy, r, alpha)
-        }
+    private val geminiInk = LinearGradient(
+        -10f, 9f, 8f, -9f, intArrayOf(0xFF67CDFF.toInt(), 0xFFA694FF.toInt(), 0xFFFF99B4.toInt()),
+        null, Shader.TileMode.CLAMP,
+    )
+    private val halos = Provider.entries.associateWith { provider ->
+        val color = accent(provider)
+        RadialGradient(0f, 0f, 40f,
+            intArrayOf(ColorUtils.setAlphaComponent(color, 80), ColorUtils.setAlphaComponent(color, 32),
+                ColorUtils.setAlphaComponent(color, 0)), floatArrayOf(0f, 0.46f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val discs = Provider.entries.associateWith { provider ->
+        val color = accent(provider)
+        LinearGradient(-10f, -18f, 12f, 18f, ColorUtils.blendARGB(0xFF111721.toInt(), color, 0.27f),
+            ColorUtils.blendARGB(0xFF090F18.toInt(), color, 0.06f), Shader.TileMode.CLAMP)
     }
 
-    /** Claude: a terracotta starburst of tapered rays. */
-    private fun burst(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
-        stroke.shader = null
-        stroke.color = CLAUDE
-        stroke.alpha = alpha
-        for (i in 0 until BURST_RAYS) {
-            val angle = 2 * PI * i / BURST_RAYS
-            // Alternate long and short rays, like a hand-drawn asterisk.
-            val outer = r * if (i % 2 == 0) 1f else BURST_SHORT
-            stroke.strokeWidth = r * BURST_WIDTH
-            canvas.drawLine(
-                cx + (r * BURST_INNER * cos(angle)).toFloat(), cy + (r * BURST_INNER * sin(angle)).toFloat(),
-                cx + (outer * cos(angle)).toFloat(), cy + (outer * sin(angle)).toFloat(),
-                stroke,
-            )
-        }
+    fun accent(provider: Provider) = when (provider) {
+        Provider.CHATGPT -> 0xFF68E3C0.toInt()
+        Provider.CLAUDE -> 0xFFFFA47E.toInt()
+        Provider.GEMINI -> 0xFF9BB7FF.toInt()
+        Provider.DOT -> 0xFFC09BFF.toInt()
     }
 
-    /** ChatGPT: six interlocking loops in a hexagonal rosette, white on green. */
-    private fun knot(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
-        fill.shader = null
-        fill.color = CHATGPT
-        fill.alpha = alpha
-        canvas.drawCircle(cx, cy, r, fill)
-        stroke.shader = null
-        stroke.color = Color.WHITE
-        stroke.alpha = alpha
-        stroke.strokeWidth = r * KNOT_WIDTH
-        val loop = r * KNOT_LOOP
-        for (i in 0 until KNOT_LOOPS) {
-            canvas.withRotation(i * FULL_TURN / KNOT_LOOPS, cx, cy) {
-                oval.set(cx - loop * KNOT_ASPECT, cy - r * KNOT_REACH, cx + loop * KNOT_ASPECT, cy - r * KNOT_REACH + 2 * loop)
-                drawRoundRect(oval, loop, loop, stroke)
+    fun draw(canvas: Canvas, provider: Provider, cx: Float, cy: Float, radius: Float, motion: OrbMotion, time: Long) {
+        val scale = radius / 20f
+        canvas.withTranslation(cx, cy) {
+            withScale(scale, scale) {
+                val color = accent(provider)
+                fill.shader = halos.getValue(provider)
+                drawCircle(0f, 0f, 40f, fill)
+                fill.shader = discs.getValue(provider)
+                drawCircle(0f, 0f, 20f, fill)
+                fill.shader = null
+                line.color = color
+                line.alpha = 115
+                line.strokeWidth = 0.27f
+                drawCircle(0f, 0f, 20f, line)
+                motion.wave?.let { wave ->
+                    line.alpha = ((1 - wave) * 195).toInt()
+                    line.strokeWidth = 0.42f
+                    drawCircle(0f, 0f, 20.5f + 6f * wave, line)
+                }
+                motion.arcStart?.let {
+                    line.alpha = 235
+                    line.strokeWidth = 0.68f
+                    drawArc(-22f, -22f, 22f, 22f, it, 82f, false, line)
+                }
+                if (motion.speaking) drawVoice(this, time)
+                // Keep the glyph upright while the perimeter moves.
+                withScale(motion.scale, motion.scale) {
+                    fill.color = if (provider == Provider.CHATGPT) Color.WHITE else color
+                    if (provider == Provider.GEMINI) fill.shader = geminiInk
+                    if (provider == Provider.DOT) {
+                        drawCircle(0f, 0f, 7.7f, fill)
+                        line.strokeWidth = 1.1f
+                        line.alpha = 210
+                        drawCircle(0f, 0f, 11.6f, line)
+                    } else {
+                        val shape = when (provider) {
+                            Provider.CHATGPT -> openAI
+                            Provider.CLAUDE -> claude
+                            else -> gemini
+                        }
+                        withTranslation(-12f, -12f) { drawPath(shape, fill) }
+                    }
+                    fill.shader = null
+                }
             }
         }
     }
 
-    /** Gemini: a four-pointed sparkle with concave sides, blue to violet to rose. */
-    private fun sparkle(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
-        if (gradient == null || gradientRadius != r) {
-            gradientRadius = r
-            gradient = LinearGradient(-r, r, r, -r, GEMINI, null, Shader.TileMode.CLAMP)
+    private fun drawVoice(canvas: Canvas, time: Long) {
+        line.strokeWidth = 0.61f
+        val t = (time % 3600) * 2 * PI / 3600
+        repeat(96) { i ->
+            val a = i * 2 * PI / 96
+            val v = (0.5 + 0.29 * sin(5 * a + 3 * t) + 0.21 * cos(9 * a - 5 * t)).toFloat()
+            val x = cos(a).toFloat()
+            val y = sin(a).toFloat()
+            val outer = 21.9f + 3.6f * v * v
+            line.alpha = (85 + 160 * v).toInt()
+            canvas.drawLine(21.3f * x, 21.3f * y, outer * x, outer * y, line)
         }
-        path.reset()
-        val k = r * SPARKLE_WAIST
-        path.moveTo(0f, -r)
-        path.quadTo(k, -k, r, 0f)
-        path.quadTo(k, k, 0f, r)
-        path.quadTo(-k, k, -r, 0f)
-        path.quadTo(-k, -k, 0f, -r)
-        path.close()
-        fill.shader = gradient
-        fill.alpha = alpha
-        canvas.withTranslation(cx, cy) { drawPath(path, fill) }
-        fill.shader = null
-    }
-
-    /** Dot: a bright dot inside a ring. */
-    private fun dot(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
-        fill.shader = null
-        fill.color = DOT
-        fill.alpha = alpha
-        canvas.drawCircle(cx, cy, r * DOT_CORE, fill)
-        stroke.shader = null
-        stroke.color = DOT
-        stroke.alpha = alpha
-        stroke.strokeWidth = r * DOT_RING_WIDTH
-        canvas.drawCircle(cx, cy, r * DOT_RING, stroke)
-    }
-
-    private companion object {
-        const val BURST_RAYS = 12
-        const val BURST_INNER = 0.18f
-        const val BURST_SHORT = 0.72f
-        const val BURST_WIDTH = 0.16f
-        const val KNOT_LOOPS = 6
-        const val KNOT_WIDTH = 0.08f
-        const val KNOT_LOOP = 0.3f
-        const val KNOT_ASPECT = 0.55f
-        const val KNOT_REACH = 0.72f
-        const val SPARKLE_WAIST = 0.16f
-        const val DOT_CORE = 0.45f
-        const val DOT_RING = 0.85f
-        const val DOT_RING_WIDTH = 0.12f
-        val CLAUDE = Color.rgb(0xD9, 0x77, 0x57)
-        val CHATGPT = Color.rgb(0x10, 0xA3, 0x7F)
-        val GEMINI = intArrayOf(Color.rgb(0x42, 0x85, 0xF4), Color.rgb(0x9B, 0x72, 0xCB), Color.rgb(0xD9, 0x65, 0x70))
-        val DOT = Color.rgb(0xA9, 0x70, 0xFF)
     }
 }

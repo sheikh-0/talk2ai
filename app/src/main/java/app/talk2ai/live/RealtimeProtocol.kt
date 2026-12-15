@@ -33,11 +33,11 @@ object RealtimeProtocol {
     private const val TRANSCRIBER = "gpt-4o-mini-transcribe"
 
     /** The session: instructions, voice, audio formats, turn detection, transcription and tools. */
-    fun sessionUpdate(model: AiModel, instructions: String): JsonObject = buildJsonObject {
+    fun sessionUpdate(instructions: String, search: Boolean = true): JsonObject = buildJsonObject {
         put("type", "session.update")
         putJsonObject("session") {
             put("type", "realtime")
-            put("model", model.id)
+            // The connection URL already selects the model for the lifetime of the socket.
             put("instructions", instructions)
             putJsonArray("output_modalities") { add(JsonPrimitive("audio")) }
             putJsonObject("audio") {
@@ -58,7 +58,7 @@ object RealtimeProtocol {
                 }
             }
             putJsonArray("tools") {
-                (AssistantTools.ALL + LOOK_UP_SPEC).forEach { spec ->
+                (if (search) AssistantTools.ALL + LOOK_UP_SPEC else AssistantTools.ALL).forEach { spec ->
                     add(
                         buildJsonObject {
                             put("type", "function")
@@ -111,10 +111,12 @@ object RealtimeProtocol {
             return LiveEvent.Ignored
         }
         return when (event.str("type")) {
+            "session.updated" -> LiveEvent.Ready
             "input_audio_buffer.speech_started" -> LiveEvent.SpeechStarted
-            "input_audio_buffer.speech_stopped" -> LiveEvent.SpeechStopped
+            "input_audio_buffer.speech_stopped" -> LiveEvent.SpeechStopped(event.str("item_id"))
             "conversation.item.input_audio_transcription.delta" -> LiveEvent.HeardPartial(event.str("delta").orEmpty())
-            "conversation.item.input_audio_transcription.completed" -> LiveEvent.Heard(event.str("transcript").orEmpty().trim())
+            "conversation.item.input_audio_transcription.completed" -> LiveEvent.Heard(event.str("transcript").orEmpty().trim(), event.str("item_id"))
+            "conversation.item.input_audio_transcription.failed" -> LiveEvent.Heard("", event.str("item_id"))
             "response.output_audio.delta" -> event.str("delta")
                 ?.let { LiveEvent.Audio(Base64.getDecoder().decode(it)) } ?: LiveEvent.Ignored
             "response.output_audio_transcript.done" -> LiveEvent.Said(event.str("transcript").orEmpty().trim())
@@ -136,8 +138,17 @@ object RealtimeProtocol {
 
     private fun responseDone(response: JsonObject?, model: AiModel): LiveEvent.ResponseDone {
         val details = response?.get("status_details") as? JsonObject
+        // Only final items are authoritative. Streaming arguments can finish even on cancellation.
+        val output = response?.get("output") as? kotlinx.serialization.json.JsonArray
+        val calls = output.orEmpty().filterIsInstance<JsonObject>().filter { it.str("type") == "function_call" }
+        val completed = response?.str("status") == "completed" &&
+            calls.all { it.str("status") == "completed" && !it.str("call_id").isNullOrBlank() }
         return LiveEvent.ResponseDone(
-            status = response?.str("status"),
+            id = response?.str("id"),
+            calls = if (completed) calls.map { item ->
+                LiveEvent.Call(item.str("name").orEmpty(), item.str("call_id").orEmpty(), item.str("arguments")?.let(::parseObject))
+            } else emptyList(),
+            status = if (!completed && calls.isNotEmpty()) "incomplete" else response?.str("status"),
             reason = details?.str("reason"),
             usage = (response?.get("usage") as? JsonObject)?.let { usage(it, model) },
         )
@@ -197,13 +208,14 @@ internal data class LivePrices(
 /** A server message, as far as the conversation cares. */
 sealed interface LiveEvent {
     data object SpeechStarted : LiveEvent
-    data object SpeechStopped : LiveEvent
+    data object Ready : LiveEvent
+    data class SpeechStopped(val id: String?) : LiveEvent
     data class HeardPartial(val delta: String) : LiveEvent
-    data class Heard(val text: String) : LiveEvent
+    data class Heard(val text: String, val id: String? = null) : LiveEvent
     class Audio(val pcm: ByteArray) : LiveEvent
     data class Said(val text: String) : LiveEvent
     data class Call(val name: String, val callId: String, val arguments: JsonObject?) : LiveEvent
-    data class ResponseDone(val status: String?, val reason: String?, val usage: TokenUsage?) : LiveEvent
+    data class ResponseDone(val status: String?, val reason: String?, val usage: TokenUsage?, val id: String? = null, val calls: List<Call> = emptyList()) : LiveEvent
     data class Failed(val code: String?, val message: String?) : LiveEvent
     data object Ignored : LiveEvent
 }

@@ -19,7 +19,7 @@ import app.talk2ai.settings.TalkSettings
 
 /** What the assistant should always know about the user: their places, languages and tastes. */
 @Composable
-fun AboutCard(profile: String, onSave: (String) -> Unit) {
+fun AboutCard(profile: String, onSave: (String) -> Unit, facts: Map<String, String>, forget: (String) -> Unit) {
     SectionCard(title = "About you", icon = R.drawable.ic_person) {
         Caption(
             "The assistant reads this before every conversation. Write it like a note to a friend, in any " +
@@ -27,6 +27,14 @@ fun AboutCard(profile: String, onSave: (String) -> Unit) {
                 "you like. Then \"take me home\" or \"play something I like\" just work. It goes to the assistant " +
                 "you picked with each question, and stays on this phone otherwise.",
         )
+        Text("Saved by voice", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+        Caption("Say “Remember my work address is…” or “Forget my work address”. Saved facts go to your selected AI with your profile, except Dot.")
+        facts.forEach { (key, value) ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("$key · $value", modifier = Modifier.weight(1f))
+                TextButton(onClick = { forget(key) }) { Text("Forget") }
+            }
+        }
         var draft by rememberSaveable(profile) { mutableStateOf(profile) }
         OutlinedTextField(
             value = draft,

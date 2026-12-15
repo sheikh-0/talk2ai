@@ -42,7 +42,7 @@ fun SectionCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 trailing()
             }
             content()
@@ -53,7 +53,7 @@ fun SectionCard(
 /** Small explanatory text under a control. */
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = modifier)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = modifier)
 }
 
 @Composable
@@ -66,7 +66,7 @@ fun SwitchRow(title: String, caption: String, checked: Boolean, onChange: (Boole
             .clickable { onChange(!checked) },
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Caption(caption)
         }
         Switch(checked = checked, onCheckedChange = onChange)

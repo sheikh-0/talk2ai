@@ -106,6 +106,9 @@ class ClaudeAssistant(
         val actions = message.content().mapNotNull { block -> block.toolUse().orElse(null) }.mapNotNull { call ->
             AssistantTools.action(call.name(), toJson(call._input()))
         }
+        if (actions.isNotEmpty() && message.stopReason().orElse(null) != StopReason.TOOL_USE) {
+            return Reply.Failed("Claude didn't finish the action")
+        }
         return Reply.Done.of(text, actions, usage) ?: Reply.Failed("Claude gave no answer")
     }
 

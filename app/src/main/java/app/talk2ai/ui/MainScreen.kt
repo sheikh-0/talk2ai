@@ -54,10 +54,10 @@ fun MainScreen(ui: PhoneUi, actions: PhoneActions) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Talk2AI", style = MaterialTheme.typography.headlineMedium)
-            Caption("In the car, open Talk2AI and tap the big circle. You can also try it here on the phone.")
+
             TalkCard(ui, actions)
             AssistantCard(ui, actions)
-            AboutCard(ui.profile, actions.onSaveProfile)
+            AboutCard(ui.profile, actions.onSaveProfile, ui.facts, actions.onForget)
             ActionsCard(ui, actions)
             VoiceCard(ui, actions)
         }
@@ -79,6 +79,21 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
             Button(onClick = actions.onAllowMic) { Text("Allow microphone") }
             return@SectionCard
         }
+        SwitchRow(
+            title = if (ui.drive) "Listening for “Hey Jarvis”" else "Drive mode",
+            caption = if (ui.drive) "Wait for the tone, then speak. Stop here or in the notification."
+                else "Say “Hey Jarvis” with the screen locked. Wake detection runs on the phone mic for up to 8 hours.",
+            checked = ui.drive,
+            onChange = actions.onDrive,
+        )
+        SwitchRow(
+            title = "Choose assistant by voice",
+            caption = "In drive mode, say “Yo Claude”, “Yo Dot”, “Yo Gemini” or “Yo ChatGPT”. “Hey Jarvis” uses your default. Each needs its own setup.",
+            checked = ui.namedWake,
+            onChange = actions.onNamedWake,
+        )
+        ui.driveError?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
+        HorizontalDivider()
         talk.transcript.takeLast(VISIBLE_TURNS).forEach { Bubble(it) }
         talk.partial?.takeIf { talk.phase == TalkState.Phase.LISTENING }?.let { Bubble(Turn.user(it), pending = true) }
         talk.message?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
@@ -94,7 +109,7 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
                 )
             }
             Spacer(Modifier.width(14.dp))
-            Text(statusText(talk), style = MaterialTheme.typography.bodyLarge)
+            Text(if (ui.drive && !talk.active) "Ready · Hey Jarvis" else if (talk.active) "${ui.conversationProvider.label} · ${statusText(talk)}" else statusText(talk), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
@@ -123,6 +138,7 @@ private fun Bubble(turn: Turn, pending: Boolean = false) {
 private fun statusText(talk: TalkState): String = when (talk.phase) {
     TalkState.Phase.IDLE -> "Tap to talk"
     TalkState.Phase.LISTENING -> if (talk.followUp) "Anything else?" else "Listening…"
+    TalkState.Phase.CONNECTING -> "Connecting…"
     TalkState.Phase.THINKING -> "Thinking…"
     TalkState.Phase.SPEAKING -> "Speaking…"
 }
@@ -140,6 +156,15 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
         )
         HorizontalDivider()
         LanguagePicker(
+            title = "Second language",
+            caption = "For mixed addresses. Download both speech packs. Android 14+ recognizers may support switching. ChatGPT voice hears both directly.",
+            options = listOf(null) + SpeechLanguage.entries.filter { it != ui.language },
+            selected = ui.secondLanguage?.takeIf { it != ui.language },
+            label = { it?.label ?: "Off" },
+            onSelect = actions.onSecondLanguage,
+        )
+        HorizontalDivider()
+        LanguagePicker(
             title = "Answers in",
             caption = "The language the assistant answers and reads in. You can also say \"answer in English\".",
             options = listOf(null) + SpeechLanguage.entries,
@@ -149,7 +174,7 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
         )
         HorizontalDivider()
         SwitchRow(
-            title = "Say \"over\" to finish",
+            title = "Say \"over\" to finish (text mode)",
             caption = "End what you say with \"over\" (or \"приём\", \"câmbio\") and the assistant answers at once, " +
                 "without waiting for a pause.",
             checked = ui.endWord,

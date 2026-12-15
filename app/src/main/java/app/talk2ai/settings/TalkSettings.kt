@@ -145,6 +145,37 @@ class TalkSettings(context: Context) {
         secrets.edit { if (clean.isEmpty()) remove(KEY_PROFILE) else putString(KEY_PROFILE, clean) }
     }
 
+    private val _facts = MutableStateFlow(Memory.decode(secrets.getString("facts", null) ?: "{}"))
+    val facts = _facts.asStateFlow()
+    fun about() = Memory.describe(profile.value, facts.value)
+
+    /** Main thread. null removes one entry. No silent eviction. */
+    fun saveFact(raw: String, value: String?): String? {
+        val key = Memory.key(raw)
+        val current = _facts.value
+        if (!Memory.validKey(key) || (value != null && !Memory.validValue(value))) return "Use a shorter name or value"
+        if (value == null && key !in current) return "I couldn't find that saved fact. Check About you."
+        if (value != null && key !in current && current.size >= Memory.MAX_FACTS) return "Memory is full. Forget a fact first."
+        val next = if (value == null) current - key else current + (key to value)
+        secrets.edit { putString("facts", Memory.encode(next)) }
+        _facts.value = next
+        return null
+    }
+
+    private val _namedWake = MutableStateFlow(prefs.getBoolean("named_wake", false))
+    val namedWake = _namedWake.asStateFlow()
+    fun setNamedWake(enabled: Boolean) {
+        _namedWake.value = enabled
+        prefs.edit { putBoolean("named_wake", enabled) }
+    }
+
+    private val _secondLanguage = MutableStateFlow(SpeechLanguage.byTag(prefs.getString("second_language", null)))
+    val secondLanguage = _secondLanguage.asStateFlow()
+    fun setSecondLanguage(language: SpeechLanguage?) {
+        _secondLanguage.value = language
+        prefs.edit { putString("second_language", language?.tag) }
+    }
+
     fun setShareLocation(enabled: Boolean) {
         _shareLocation.value = enabled
         prefs.edit { putBoolean(KEY_SHARE_LOCATION, enabled) }

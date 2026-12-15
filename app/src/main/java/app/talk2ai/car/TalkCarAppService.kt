@@ -29,15 +29,15 @@ class TalkSession : Session() {
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
-                if (AppGraph.car === carContext) AppGraph.car = null
+                AppGraph.disconnect(carContext)
             }
         })
     }
 
     override fun onCreateScreen(intent: Intent): Screen {
         val screen = TalkScreen(carContext, AppGraph.engine)
-        // Registers itself with the session lifecycle; torn down when the session is destroyed.
-        SurfaceRenderer(carContext, lifecycle, AppGraph.engine, AppGraph.settings.provider, onOrbTap = screen::toggleTalk)
+        // Suspend rendering while the standard pane covers this screen.
+        SurfaceRenderer(carContext, screen.lifecycle, AppGraph.engine, AppGraph.conversationProvider, onOrbTap = screen::toggleTalk)
         return screen
     }
 }

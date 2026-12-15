@@ -17,9 +17,9 @@ class RealtimeProtocolTest {
 
     @Test
     fun `the session asks for 24 kHz audio both ways, a voice, turn detection, a transcript and the tools`() {
-        val session = RealtimeProtocol.sessionUpdate(model, "Be brief.").toString()
+        val session = RealtimeProtocol.sessionUpdate("Be brief.").toString()
         assertTrue(""""type":"session.update"""" in session)
-        assertTrue(""""type":"realtime","model":"gpt-realtime-2.1","instructions":"Be brief."""" in session)
+        assertTrue(""""type":"realtime","instructions":"Be brief."""" in session)
         assertTrue(""""format":{"type":"audio/pcm","rate":24000}""" in session)
         assertTrue(""""turn_detection":{"type":"semantic_vad"""" in session)
         assertTrue(""""transcription":{"model":""" in session)
@@ -46,7 +46,7 @@ class RealtimeProtocolTest {
     fun `server events are understood`() {
         fun parse(json: String) = RealtimeProtocol.parse(json, model)
         assertEquals(LiveEvent.SpeechStarted, parse("""{"type":"input_audio_buffer.speech_started","audio_start_ms":10}"""))
-        assertEquals(LiveEvent.SpeechStopped, parse("""{"type":"input_audio_buffer.speech_stopped"}"""))
+        assertEquals(LiveEvent.SpeechStopped(null), parse("""{"type":"input_audio_buffer.speech_stopped"}"""))
         assertEquals(LiveEvent.HeardPartial("Take me"), parse("""{"type":"conversation.item.input_audio_transcription.delta","delta":"Take me"}"""))
         assertEquals(LiveEvent.Heard("Take me home"), parse("""{"type":"conversation.item.input_audio_transcription.completed","transcript":" Take me home "}"""))
         val audio = parse("""{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(byteArrayOf(7, 8))}"}""")

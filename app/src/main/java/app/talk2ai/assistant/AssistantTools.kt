@@ -1,6 +1,7 @@
 package app.talk2ai.assistant
 
 import app.talk2ai.settings.SpeechLanguage
+import app.talk2ai.settings.Memory
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -24,8 +25,11 @@ sealed interface AssistantAction {
     /** Answer in [language] whatever the user speaks; null: answer in the language the user speaks. */
     data class SetAnswerLanguage(val language: SpeechLanguage?) : AssistantAction
 
+    data class Remember(val key: String, val value: String) : AssistantAction
+    data class Forget(val key: String) : AssistantAction
+
     /** A change of settings, which takes effect before the reply is spoken. */
-    val isSetting: Boolean get() = this is SetLanguage || this is SetAnswerLanguage
+    val isSetting: Boolean get() = this is SetLanguage || this is SetAnswerLanguage || this is Remember || this is Forget
 }
 
 /**
@@ -38,6 +42,8 @@ object AssistantTools {
 
     data class Spec(val name: String, val description: String, val param: Param)
 
+    const val REMEMBER = "remember"
+    const val FORGET = "forget"
     const val NAVIGATE = "navigate"
     const val PLAY_MUSIC = "play_music"
     const val SET_LANGUAGE = "set_language"
@@ -58,6 +64,10 @@ object AssistantTools {
                     "language of that place (for example 'Rua Augusta 100, Lisboa'), never transliterated.",
             ),
         ),
+        Spec(REMEMBER, "Save or replace one lasting fact only when the driver explicitly asks. Never store credentials.",
+            Param("fact", "One key=value pair. Use stable keys like home, work, name or music. Preserve addresses in local script.")),
+        Spec(FORGET, "Delete one saved fact only when the driver explicitly asks to forget it.",
+            Param("key", "Exact saved key, for example work.")),
         Spec(
             PLAY_MUSIC,
             "Play music in YouTube Music: a song, artist, album, genre or mood.",
@@ -94,10 +104,16 @@ object AssistantTools {
     /** The action for a call of tool [name] with [args]; null for an unknown tool or a missing argument. */
     fun action(name: String, args: JsonObject?): AssistantAction? {
         val spec = ALL.firstOrNull { it.name == name } ?: return null
-        val value = (args?.get(spec.param.name) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+        val value = (args?.get(spec.param.name) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
             ?: return null
         return when (name) {
-            NAVIGATE -> AssistantAction.Navigate(value)
+            REMEMBER -> {
+                val key = Memory.key(value.substringBefore('='))
+                val fact = value.substringAfter('=', "").trim()
+                if (Memory.validKey(key) && Memory.validValue(fact)) AssistantAction.Remember(key, fact) else null
+            }
+            FORGET -> Memory.key(value).takeIf(Memory::validKey)?.let(AssistantAction::Forget)
+            NAVIGATE -> value.takeIf { it.length <= 280 && it.none(Char::isISOControl) }?.let(AssistantAction::Navigate)
             PLAY_MUSIC -> AssistantAction.PlayMusic(value)
             SET_LANGUAGE -> SpeechLanguage.byTag(value)?.let(AssistantAction::SetLanguage)
             SET_ANSWER_LANGUAGE -> if (value == SAME) {
@@ -111,6 +127,8 @@ object AssistantTools {
 
     /** What to say when the model called a tool without saying anything. */
     fun spokenFallback(action: AssistantAction): String = when (action) {
+        is AssistantAction.Remember -> "Saved."
+        is AssistantAction.Forget -> "Forgotten."
         is AssistantAction.Navigate -> action.destination
         is AssistantAction.PlayMusic -> action.query
         is AssistantAction.SetLanguage -> nativeName(action.language)

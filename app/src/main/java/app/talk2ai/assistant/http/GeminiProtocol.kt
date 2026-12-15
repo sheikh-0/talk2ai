@@ -63,6 +63,7 @@ object GeminiProtocol : Protocol {
         val actions = parts.mapNotNull { it["functionCall"].obj() }.mapNotNull { call ->
             call["name"].str()?.let { AssistantTools.action(it, call["args"].obj()) }
         }
+        if (actions.isNotEmpty() && candidate["finishReason"].str() != "STOP") return Reply.Failed("Gemini didn't finish the action")
         if (text.isEmpty() && actions.isEmpty()) {
             return when (candidate["finishReason"].str()) {
                 in BLOCKED -> DECLINED

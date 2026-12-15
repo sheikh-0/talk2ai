@@ -2,24 +2,40 @@
 
 Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Auto screen, tap the mic, ask anything, and hear the answer through the car speakers. With **Keep the conversation going** on, it listens again for a few seconds after each answer, so you can follow up without touching the screen.
 
+## Drive mode in 0.8
+
+While parked, choose an assistant, configure its key, grant microphone access and enable **Drive mode** on the phone. For Android Auto directions, open Talk2AI once on the car so the host can supply a car session. Allow notifications for a stop button. The first start unpacks the offline English model and can take several seconds. The phone mic needs to be within earshot.
+
+Say **Hey Jarvis**, pause and wait for the tone, then ask your question. At the end of the conversation the app returns to local wake detection. Drive mode stays on for at most eight hours, including while locked. Stop it using the ongoing notification or the phone switch. It uses battery. It does not replace the vehicle's assistant button.
+
+Enable **Choose assistant by voice** to address a provider for one conversation. Say “Yo Claude”, “Yo Dot”, “Yo Gemini”, or “Yo ChatGPT” (also “Yo Chat” or “Yo GPT”). Follow-ups stay with that provider. “Hey Jarvis” and taps use the phone default. Provider changes clear the transcript. Configure each provider first. Dot still depends on Slack notification replies and has no access to the app's memory or car tools.
+
+For mixed-language directions try ChatGPT voice mode, or choose **I speak** and **Second language** on Android 14+ with both speech packs installed. Android's recognizer may ignore switching. Ask “Отвези меня на רחוב דיזנגוף 50, תל אביב”. Wait for the address check, then say a clear “да”, “כן” or “yes” in a recognized language. An ambiguous reply or silence cancels. The check uses Android speech recognition and installed reading voices even for live conversations. A missing voice can prevent confirmation. Try again with the full corrected destination. Exact addresses saved by voice as home, work, school or place.* can skip readback. The map app resolves the final address.
+
+Say “Remember that my work address is …”, “Change my work address to …” or “Forget my work address”. Check **About you** for up to 32 saved facts and a per-item Forget button. New conversation clears recent turns and leaves these facts in place. The original profile note is edited manually. Saved facts and your note are shared with each selected non-Dot assistant. They do not sync across phones.
+
+The wake model is [Vosk small US English 0.15](https://alphacephei.com/vosk/models) under Apache 2.0. Its archive, SHA-256 and notices live in app/src/main/assets/wake. No connection is needed for keyword detection. Provider mark outlines come from [Simple Icons](https://github.com/simple-icons/simple-icons/tree/13.21.0/icons).
+
+Tap the split-pane icon on the car screen for a standard Android Auto pane with a static provider logo, status and Talk/Stop button. No conversation text is sent to the pane. Back restores the animated transcript while the conversation continues. The host controls the pane layout and image size. Both screens belong to the same NAVIGATION app.
+
 ## How it works
 
-- The car's microphone (or the phone's, from the phone app) feeds Google's **on-device** speech recognizer.
+- Taps use the car or phone mic. Wake phrases use the phone mic. Text mode prefers Android on-device speech recognition.
 - What you said goes to the assistant you picked in the phone app, with your own API key for it: **Claude** (Anthropic), **ChatGPT** (OpenAI) or **Gemini** (Google AI Studio). Each offers three models, from strongest to cheapest. An optional monthly spending limit covers all of them together.
 - **Dot** (your ChatGPT dot, **experimental**) works differently: there's no API for dots, so Talk2AI messages your dot in Slack, as you, and reads its messages out as they arrive. Dot keeps its own memory and runs on your ChatGPT plan; nothing is billed through Talk2AI. Setup below.
 - **Web search** (on by default) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
-- The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German).
-- The conversation is remembered until you tap **New conversation**.
+- The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German, Portuguese).
+- The conversation stays in memory until a provider change, **New conversation** or process exit.
 - **ChatGPT voice mode** (on by default with ChatGPT): speech to speech through OpenAI's Realtime API. It hears you directly and answers in its own voice; the microphone is muted while it speaks (tap the circle to stop it). Looking things up goes through ChatGPT's text model with web search. Roughly 5 to 10 cents a minute (mini: about a third).
 - **About you**: a note the assistant reads before every conversation (home and work addresses, languages, music), so "take me home" works.
 - Say **"over"** at the end to get an answer at once instead of waiting for a pause (switch in Voice).
 - **Actions**: "take me to …" starts the car's navigation app (Waze or Google Maps) on the car screen; "play …" plays in YouTube Music; "switch to Russian" changes the language, and "answer in English" keeps you speaking one language while answers come in another (also on the phone: **I speak** and **Answers in**). The assistant gets the car's current address, so it can resolve nearby places, and Portuguese addresses said in Russian or English.
 
-Nothing is stored on a server except what the chosen provider receives for each answer (for Dot: Slack and OpenAI). Speech recognition and the reading voice run on the phone.
+See PRIVACY.md for recognition, provider and memory settings.
 
 ## Setup
 
-1. Install from the Play internal testing track (a real car only lists Play-installed Car App Library apps).
+1. For the phone, install the staging APK. For a real car, use [a trusted Android Auto installation source](https://developer.android.com/training/cars/testing), such as Google Play internal testing.
 2. Open Talk2AI on the phone, allow the microphone, pick the assistant and paste its key (Anthropic: console.anthropic.com, OpenAI: platform.openai.com, Google: aistudio.google.com; Dot: see below).
 3. Optional: pick the model, a monthly limit, the language, and the voice (Android's text-to-speech settings).
 
@@ -39,7 +55,7 @@ Talk2AI finds the direct message with a bot whose name contains "dot". It sends 
 
 ## Install for a real car: Play internal testing
 
-As with Car-a-oki, a real car only lists the app when Google Play installed it, so it goes through the Play Console's **Internal testing** track: listed testers only, no store listing, no Play review.
+Use **Internal testing** for a private installation on a real car. Android Auto’s unknown sources switch does not apply to Car App Library apps. The separate staging APK is for phone testing.
 
 Signing uses Car-a-oki's upload key (Play allows one upload key for several apps): `keystore.properties` in the project root, git-ignored, points at `~/.android/car-a-oki-upload.jks`.
 
@@ -53,7 +69,7 @@ Each release:
 1. Raise `versionCode` in `app/build.gradle.kts`, then `./gradlew bundleRelease`.
 2. Check the R8 build on the phone first: `./gradlew assembleStaging`, install `app-staging.apk`, open it once, and run a question (see CLAUDE.md).
 3. **Internal testing → Create new release**: upload `app/build/outputs/bundle/release/app-release.aab` (first time: accept Play App Signing), optionally `app/build/outputs/mapping/release/mapping.txt`, then **Save and publish**.
-4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. Remove adb copies first (`adb uninstall app.talk2ai app.talk2ai.staging`); the API key has to be entered again in the Play copy.
+4. First time only: on the phone, open the Testers tab's "Join on the web" link, accept, and install from the Play Store. The Play copy has separate preferences from the debug and staging apps. Enter your key in that copy.
 5. Reconnect the phone to the car; if Talk2AI isn't in the launcher, tick it under Android Auto settings → **Customize launcher**.
 
 The Play Store icon (512 × 512) is `play/icon-512.png`.
@@ -61,13 +77,13 @@ The Play Store icon (512 × 512) is `play/icon-512.png`.
 ## Known limits
 
 - Needs Android 13+ and a car that supports Car App API level 5 (car microphone).
-- Music doesn't pause while you talk. Android only gives audio focus to apps on screen, and in the car the app is never "on screen" in that sense.
+- Car and wake turns require audio focus. If focus is unavailable, enable drive mode from the phone while parked and try again.
 - You can't interrupt an answer by talking; tap stop. (Hearing you over the car speakers needs echo cancellation.)
 - ChatGPT and Gemini haven't been tried with real keys yet.
-- Uses the NAVIGATION category only to draw its screen, so it takes the map slot while open.
+- Both screens use the same NAVIGATION app category. Switching to the pane does not guarantee that another app’s map will stay visible.
 
 ## Development
 
-See `CLAUDE.md`.
+Run `./gradlew testDebugUnitTest assembleDebug lintDebug`. The debug and staging test receiver accepts `--es action paneTest` to build 60 pane configurations on-device. In a disposable debug install, use `memoryWrite`, stop the process, then `memoryRead` to check persistence and delete the test fact. For offline keyword testing, place a mono 16 kHz PCM16 WAV at `files/wake.wav` in the debug package and use `wakeTest`. Use `preview` to render 210 sample frames under `files/preview`. See `CLAUDE.md` for the other test commands.
 
 Privacy policy: [PRIVACY.md](PRIVACY.md).

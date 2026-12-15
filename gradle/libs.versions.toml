@@ -14,7 +14,12 @@ serializationJson = "1.13.0"
 okhttp = "5.5.1"
 junit = "4.13.2"
 
+vosk = "0.3.75"
+jna = "5.18.1"
+
 [libraries]
+vosk = { module = "com.alphacephei:vosk-android", version.ref = "vosk" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }

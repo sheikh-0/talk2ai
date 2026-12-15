@@ -40,12 +40,21 @@ class LiveAudioOut : Closeable {
 
     /** Frames handed to [play] so far; only touched from the caller's thread. */
     private var framesQueued = 0L
+    @Volatile private var failed = false
 
     init {
         track.play()
         scope.launch {
             for (chunk in chunks) {
-                track.write(chunk, 0, chunk.size) // blocks while the track's buffer is full
+                var offset = 0
+                while (offset < chunk.size) {
+                    val n = runCatching { track.write(chunk, offset, chunk.size - offset) }.getOrDefault(-1)
+                    if (n <= 0) {
+                        failed = true
+                        return@launch
+                    }
+                    offset += n
+                }
             }
         }
     }
@@ -58,7 +67,11 @@ class LiveAudioOut : Closeable {
 
     /** Waits until everything queued so far has been heard. */
     suspend fun awaitPlayed() {
-        while ((track.playbackHeadPosition.toLong() and UNSIGNED) < framesQueued) delay(POLL_MS)
+        val limit = android.os.SystemClock.elapsedRealtime() + 60_000
+        while ((track.playbackHeadPosition.toLong() and UNSIGNED) < framesQueued) {
+            check(!failed && android.os.SystemClock.elapsedRealtime() < limit) { "Audio output stalled" }
+            delay(POLL_MS)
+        }
     }
 
     override fun close() {

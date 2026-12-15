@@ -73,7 +73,13 @@ class PhoneMicInput(private val context: Context) : AudioInput {
             record.release()
             throw MicrophoneException("The phone's microphone is busy")
         }
-        record.startRecording()
+        try {
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw MicrophoneException("The phone's microphone is busy")
+        } catch (e: Exception) {
+            record.release()
+            throw e
+        }
         return object : AudioStream {
             override fun read(buffer: ByteArray): Int {
                 val read = record.read(buffer, 0, buffer.size)

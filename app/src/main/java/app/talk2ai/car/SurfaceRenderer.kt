@@ -19,6 +19,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.talk2ai.assistant.Provider
 import app.talk2ai.talk.TalkEngine
 import app.talk2ai.talk.TalkState
+import app.talk2ai.wake.DriveService
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -51,6 +52,7 @@ class SurfaceRenderer(
     private val frameRunnable = Runnable { requestDraw() }
 
     // Guarded by lock.
+    private var visible = false
     private var surface: Surface? = null
     private var width = 0
     private var height = 0
@@ -74,12 +76,23 @@ class SurfaceRenderer(
                         requestDraw()
                     }
                 }
+                launch { DriveService.active.collect { requestDraw() } }
                 provider.collect { newProvider ->
                     synchronized(lock) { shown = newProvider }
                     requestDraw()
                 }
             }
         }
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        synchronized(lock) { visible = true }
+        requestDraw()
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        synchronized(lock) { visible = false }
+        renderHandler.removeCallbacks(frameRunnable)
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
@@ -120,7 +133,7 @@ class SurfaceRenderer(
 
     /** Host API 5+: a tap on the surface. The status circle is the talk button. */
     override fun onClick(x: Float, y: Float) {
-        val hit = synchronized(lock) { renderer.orbArea?.contains(x, y) == true }
+        val hit = synchronized(lock) { visible && renderer.orbArea?.contains(x, y) == true }
         if (hit) ContextCompat.getMainExecutor(carContext).execute(onOrbTap)
     }
 
@@ -134,7 +147,7 @@ class SurfaceRenderer(
     /** Draws a frame; true if the circle is moving, so another frame should follow. */
     private fun drawLocked(): Boolean {
         val target = surface ?: return false
-        if (!target.isValid || width <= 0 || height <= 0) return false
+        if (!visible || !target.isValid || width <= 0 || height <= 0) return false
         val bounds = stableArea?.takeUnless { it.isEmpty }
             ?: visibleArea?.takeUnless { it.isEmpty }
             ?: Rect(0, 0, width, height)
@@ -144,7 +157,7 @@ class SurfaceRenderer(
             // replaced the surface meanwhile. lockCanvas() draws and posts under our lock.
             val canvas = target.lockCanvas(null)
             try {
-                renderer.draw(canvas, bounds, state, dpi, shown, SystemClock.uptimeMillis())
+                renderer.draw(canvas, bounds, state, dpi, shown, SystemClock.uptimeMillis(), DriveService.active.value)
             } finally {
                 target.unlockCanvasAndPost(canvas)
             }

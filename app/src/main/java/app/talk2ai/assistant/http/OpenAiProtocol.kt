@@ -56,6 +56,11 @@ object OpenAiProtocol : Protocol {
         val parts = output.filter { it["type"].str() == "message" }.flatMap { it["content"].arr() }.mapNotNull { it.obj() }
         if (parts.any { it["type"].str() == "refusal" }) return Reply.Failed("ChatGPT declined to answer that")
         val text = parts.filter { it["type"].str() == "output_text" }.mapNotNull { it["text"].str() }.joinToString("").trim()
+        val calls = output.filter { it["type"].str() == "function_call" }
+        if (calls.isNotEmpty() && (body?.get("status").str() != "completed" ||
+                calls.any { it["status"].str()?.let { status -> status != "completed" } == true })) {
+            return Reply.Failed("ChatGPT stopped before finishing the action")
+        }
         val actions = output.filter { it["type"].str() == "function_call" }.mapNotNull { call ->
             val args = call["arguments"].str()?.let { runCatching { Json.parseToJsonElement(it).obj() }.getOrNull() }
             call["name"].str()?.let { AssistantTools.action(it, args) }

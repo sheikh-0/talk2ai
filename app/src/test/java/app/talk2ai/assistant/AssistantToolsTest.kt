@@ -84,7 +84,7 @@ class AssistantToolsTest {
     fun `the voice-mode prompt says the model hears the user, searches with look_up and knows the earlier talk`() {
         val day = LocalDate.of(2026, 12, 15)
         val live = AssistantPrompt.system(
-            day, "Russian", false, live = true, earlier = listOf(Turn.user("Hi"), Turn.assistant("Hello")),
+            day, "Russian", true, live = true, earlier = listOf(Turn.user("Hi"), Turn.assistant("Hello")),
         )
         assertTrue("You hear the user directly" in live)
         assertTrue("look_up" in live)

@@ -27,12 +27,75 @@ import kotlinx.coroutines.withTimeoutOrNull
 class DebugTestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val settings = AppGraph.settings
-        intent.getStringExtra("provider")?.let(Provider::byName)?.let(settings::setProvider)
+        intent.getStringExtra("provider")?.let(Provider::byName)?.let { settings.setProvider(it); AppGraph.resetProvider() }
         intent.getStringExtra("model")?.let(AiModel::byId)?.let(settings::setModel)
         if (intent.hasExtra("search")) settings.setWebSearch(intent.getBooleanExtra("search", true))
         when (intent.getStringExtra("action")) {
             "stop" -> return AppGraph.engine.stop()
-            "render" -> return renderFrames(context)
+            "render" -> return renderFrames(context, intent)
+            "paneTest" -> {
+                val layout = app.talk2ai.car.StatusPane {}
+                val code = runCatching {
+                    for (api in listOf(1, 4, 7)) for (provider in Provider.entries) {
+                        for (phase in app.talk2ai.talk.TalkState.Phase.entries) {
+                            val state = app.talk2ai.talk.TalkState(phase, partial = "private")
+                            val pane = layout.build(api, state, provider, true).pane
+                            check(pane.rows.single().texts.single().toString().contains(provider.label))
+                            check((pane.image ?: pane.rows.single().image) != null)
+                            check(pane.actions.single().title.toString() == if (state.active) "Stop" else "Talk")
+                        }
+                    }
+                    60
+                }.onFailure { Log.e(TAG, "Pane check failed", it) }.getOrDefault(-1)
+                setResultCode(code)
+                return
+            }
+            "memoryWrite", "memoryRead" -> {
+                // Use a reserved test key in the disposable debug package only.
+                if (!context.packageName.endsWith(".debug")) return
+                val key = "test.persistence"
+                val sample = "בדיקה 50"
+                if (intent.getStringExtra("action") == "memoryWrite") {
+                    if (key !in settings.facts.value && settings.saveFact(key, sample) == null) setResultCode(1)
+                } else if (settings.facts.value[key] == sample && settings.about().contains(sample)) {
+                    if (settings.saveFact(key, null) == null) setResultCode(2)
+                }
+                return
+            }
+            "preview" -> {
+                val pending = goAsync()
+                MainScope().launch(kotlinx.coroutines.Dispatchers.Default) {
+                    try {
+                        renderPreview(context)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+                return
+            }
+            "wakeTest" -> {
+                val pending = goAsync()
+                MainScope().launch(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        app.talk2ai.wake.KeywordDetector(context).use { detector ->
+                            val file = File(context.filesDir, "wake.wav")
+                            val buffer = ByteArray(640)
+                            var hit: app.talk2ai.wake.WakePhrase? = null
+                            WavFileInput(file).open().use { stream ->
+                                for (i in 0 until file.length() / 640 + 80) {
+                                    hit = detector.accept(buffer, stream.read(buffer), true)
+                                    if (hit != null) break
+                                }
+                            }
+                            Log.i(TAG, "Offline wake detected=$hit")
+                            pending.setResultCode(hit?.ordinal?.plus(1) ?: 0)
+                        }
+                    } finally {
+                        pending.finish()
+                    }
+                }
+                return
+            }
             "new" -> return AppGraph.engine.newConversation()
             "key" -> return saveKey(keyProvider(intent), File(context.filesDir, KEY_FILE).let { f -> f.takeIf(File::exists)?.readText().also { f.delete() } })
             // For builds without run-as (staging). Send it through the device shell's stdin
@@ -104,21 +167,53 @@ class DebugTestReceiver : BroadcastReceiver() {
         const val HOLD_MS = 55_000L // under the 60 s background broadcast limit
     }
 
+    /** Capture the actual renderer at 25 fps, with synthetic turns and no live connections. */
+    private fun renderPreview(context: Context) {
+        val dir = File(context.filesDir, "preview").apply { mkdirs() }
+        val renderer = app.talk2ai.car.TalkRenderer()
+        val bounds = android.graphics.Rect(0, 0, 960, 420)
+        val image = androidx.core.graphics.createBitmap(bounds.width(), bounds.height())
+        val canvas = android.graphics.Canvas(image)
+        val turns = listOf(app.talk2ai.assistant.Turn.user("Отвези меня на דיזנגוף 50, תל אביב"),
+            app.talk2ai.assistant.Turn.assistant("Едем по адресу דיזנגוף 50, תל אביב?"))
+        repeat(210) { i ->
+            val provider = when (i) {
+                in 0..44 -> Provider.CLAUDE
+                in 45..89 -> Provider.GEMINI
+                in 90..164 -> Provider.CHATGPT
+                else -> Provider.DOT
+            }
+            val phase = when (i) {
+                in 0..44 -> app.talk2ai.talk.TalkState.Phase.LISTENING
+                in 45..89 -> app.talk2ai.talk.TalkState.Phase.THINKING
+                in 90..164 -> app.talk2ai.talk.TalkState.Phase.SPEAKING
+                else -> app.talk2ai.talk.TalkState.Phase.LISTENING
+            }
+            val state = app.talk2ai.talk.TalkState(phase = phase, transcript = turns, followUp = i >= 165)
+            renderer.draw(canvas, bounds, state, FRAME_DPI, provider, i * 40L)
+            File(dir, "$i.jpg").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 97, it) }
+        }
+        image.recycle()
+    }
+
     /** Draws the car screen for every assistant and phase into files/frames/ (`--es action render`). */
-    private fun renderFrames(context: Context) {
+    private fun renderFrames(context: Context, intent: Intent) {
         val dir = File(context.filesDir, "frames").apply { mkdirs() }
         val renderer = app.talk2ai.car.TalkRenderer()
-        val bounds = android.graphics.Rect(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
+        val width = intent.getIntExtra("width", FRAME_WIDTH).coerceIn(320, 1920)
+        val height = intent.getIntExtra("height", FRAME_HEIGHT).coerceIn(240, 1080)
+        val bounds = android.graphics.Rect(0, 0, width, height)
         val answer = listOf(app.talk2ai.assistant.Turn.user("Take me to Rua Augusta"), app.talk2ai.assistant.Turn.assistant("Starting navigation to Rua Augusta 100, Lisboa."))
         Provider.entries.forEach { provider ->
             app.talk2ai.talk.TalkState.Phase.entries.forEach { phase ->
                 FRAME_TIMES.forEach { time ->
-                    val bitmap = androidx.core.graphics.createBitmap(FRAME_WIDTH, FRAME_HEIGHT)
-                    val state = app.talk2ai.talk.TalkState(phase = phase, transcript = answer)
+                    val bitmap = androidx.core.graphics.createBitmap(width, height)
+                    val state = app.talk2ai.talk.TalkState(phase = phase, transcript = if (phase == app.talk2ai.talk.TalkState.Phase.IDLE) emptyList() else answer)
                     renderer.draw(android.graphics.Canvas(bitmap), bounds, state, FRAME_DPI, provider, time)
                     File(dir, "${provider.name}-${phase.name}-$time.png").outputStream().use {
                         bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
                     }
+                    bitmap.recycle()
                 }
             }
         }

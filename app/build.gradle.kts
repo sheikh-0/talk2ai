@@ -15,8 +15,8 @@ android {
         // which is how speech from the car's microphone reaches it.
         minSdk = 33
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
     }
 
     packaging {
@@ -101,6 +101,8 @@ dependencies {
     implementation(libs.anthropic.java)
     // ChatGPT and Gemini are called over plain HTTP: their SDKs would add far more than these two.
     implementation(libs.okhttp)
+    implementation(libs.vosk) { isTransitive = false }
+    implementation(libs.jna) { artifact { type = "aar" } }
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)

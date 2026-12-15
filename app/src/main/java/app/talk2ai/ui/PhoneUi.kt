@@ -29,6 +29,12 @@ data class PhoneUi(
     val liveVoice: Boolean = false,
     val liveModel: AiModel = AiModel.GPT_REALTIME,
     val profile: String = "",
+    val facts: Map<String, String> = emptyMap(),
+    val drive: Boolean = false,
+    val namedWake: Boolean = false,
+    val conversationProvider: Provider = provider,
+    val driveError: String? = null,
+    val secondLanguage: SpeechLanguage? = null,
 ) {
     val model: AiModel get() = models.getValue(provider)
     val keyHint: String? get() = keyHints[provider]
@@ -55,5 +61,9 @@ class PhoneActions(
     val onEndWord: (Boolean) -> Unit = {},
     val onLiveVoice: (Boolean) -> Unit = {},
     val onSelectLiveModel: (AiModel) -> Unit = {},
+    val onNamedWake: (Boolean) -> Unit = {},
+    val onDrive: (Boolean) -> Unit = {},
+    val onSecondLanguage: (SpeechLanguage?) -> Unit = {},
+    val onForget: (String) -> Unit = {},
     val onSaveProfile: (String) -> Unit = {},
 )

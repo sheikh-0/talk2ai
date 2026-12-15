@@ -12,6 +12,14 @@ class PhoneActionRunner(
     private val music: MusicPlayer,
     private val search: YouTubeMusicSearch,
 ) : ActionRunner {
+    override fun confirmation(destination: String): String? {
+        // Only a verbatim match to a saved address (never a fuzzy substring) can skip readback.
+        val known = settings.facts.value.any { (key, value) ->
+            (key in setOf("home", "work", "school") || key.startsWith("place.")) && value.equals(destination, true)
+        }
+        return if (known) null else app.talk2ai.talk.RouteCheck.question(destination, settings.voiceLanguage)
+    }
+
     override suspend fun run(action: AssistantAction): String? {
         val problem = perform(action)
         // The action's kind and outcome only: never the destination or the song.
@@ -20,6 +28,8 @@ class PhoneActionRunner(
     }
 
     private suspend fun perform(action: AssistantAction): String? = when (action) {
+        is AssistantAction.Remember -> settings.saveFact(action.key, action.value)
+        is AssistantAction.Forget -> settings.saveFact(action.key, null)
         is AssistantAction.Navigate -> navigator.navigate(action.destination)
         is AssistantAction.PlayMusic -> {
             val song = search.find(action.query)

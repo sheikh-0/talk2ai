@@ -22,17 +22,13 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 
 /**
- * The car's controls: one button to talk (or stop), one for a new conversation. Everything
- * else is drawn on the surface by [SurfaceRenderer].
+ * The custom screen owns the surface. Both views control the same conversation.
  */
 class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Screen(carContext) {
 
-    private var active = false
-
     init {
         lifecycleScope.launch {
-            engine.state.distinctUntilChangedBy { it.active }.collect { state ->
-                active = state.active
+            engine.state.distinctUntilChangedBy { it.active }.collect {
                 invalidate()
             }
         }
@@ -40,7 +36,7 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
 
     override fun onGetTemplate(): Template {
         val talk = Action.Builder()
-            .setIcon(icon(if (active) R.drawable.ic_stop else R.drawable.ic_mic))
+            .setIcon(icon(if (engine.state.value.active) R.drawable.ic_stop else R.drawable.ic_mic))
             .setOnClickListener(::toggleTalk)
             .build()
         val newChat = Action.Builder()
@@ -50,15 +46,21 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
                 CarToast.makeText(carContext, "New conversation", CarToast.LENGTH_SHORT).show()
             }
             .build()
+        val display = Action.Builder()
+            .setIcon(icon(R.drawable.ic_display))
+            .setOnClickListener {
+                screenManager.push(StatusScreen(carContext, engine, ::toggleTalk))
+            }
+            .build()
         // NavigationTemplate requires an action strip; it shows on the surface's top edge.
         return NavigationTemplate.Builder()
-            .setActionStrip(ActionStrip.Builder().addAction(talk).addAction(newChat).build())
+            .setActionStrip(ActionStrip.Builder().addAction(talk).addAction(display).addAction(newChat).build())
             .build()
     }
 
     /** Starts listening, or stops whatever is going on. Main thread. */
     fun toggleTalk() {
-        if (active) {
+        if (engine.state.value.active) {
             engine.stop()
             return
         }
@@ -70,12 +72,12 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
             startTalking()
         } else {
             // Shows the permission prompt on the phone, which the driver may not be looking at.
-            CarToast.makeText(carContext, "Allow the microphone on the phone", CarToast.LENGTH_LONG).show()
+            CarToast.makeText(carContext, "Allow microphone access on the phone when parked", CarToast.LENGTH_LONG).show()
             carContext.requestPermissions(listOf(Manifest.permission.RECORD_AUDIO)) { granted, _ ->
                 if (Manifest.permission.RECORD_AUDIO in granted) {
                     startTalking()
                 } else {
-                    CarToast.makeText(carContext, "Allow the microphone on the phone", CarToast.LENGTH_LONG).show()
+                    CarToast.makeText(carContext, "Allow microphone access on the phone when parked", CarToast.LENGTH_LONG).show()
                 }
             }
         }
