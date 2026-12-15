@@ -75,6 +75,7 @@ class TalkSettings(context: Context) {
 
     /** Chooses [model] for its provider; doesn't switch provider. */
     fun setModel(model: AiModel) {
+        if (model.live) return
         _models.update { it + (model.provider to model) }
         prefs.edit { putString(modelKey(model.provider), model.id) }
     }
@@ -100,6 +101,49 @@ class TalkSettings(context: Context) {
         prefs.edit { if (language == null) remove(KEY_ANSWER_LANGUAGE) else putString(KEY_ANSWER_LANGUAGE, language.tag) }
     }
 
+    private val _autoDrive = MutableStateFlow(prefs.getBoolean("auto_drive", false))
+    val autoDrive = _autoDrive.asStateFlow()
+    fun setAutoDrive(enabled: Boolean) {
+        prefs.edit { putBoolean("auto_drive", enabled); remove("auto_drive_resume") }
+        _autoDrive.value = enabled
+    }
+
+    /** Respect Stop across app and activity restarts. A manual start always remains available. */
+    fun pauseAutoDrive() {
+        if (_autoDrive.value) prefs.edit { putLong("auto_drive_resume", System.currentTimeMillis() + PAUSE_MS) }
+    }
+
+    fun autoDriveDelay() = (prefs.getLong("auto_drive_resume", 0L) - System.currentTimeMillis()).coerceIn(0L, PAUSE_MS)
+
+    private val _geminiLive = MutableStateFlow(prefs.getBoolean("gemini_live", true))
+    val geminiLive = _geminiLive.asStateFlow()
+    fun setGeminiLive(enabled: Boolean) {
+        _geminiLive.value = enabled
+        prefs.edit { putBoolean("gemini_live", enabled) }
+    }
+
+    private val _geminiVoice = MutableStateFlow(
+        GeminiVoice.entries.firstOrNull { it.name == prefs.getString("gemini_voice", null) } ?: GeminiVoice.Zephyr
+    )
+    val geminiVoice = _geminiVoice.asStateFlow()
+    fun setGeminiVoice(voice: GeminiVoice) {
+        _geminiVoice.value = voice
+        prefs.edit { putString("gemini_voice", voice.name) }
+    }
+
+    private val _geminiInterrupt = MutableStateFlow(prefs.getBoolean("gemini_interrupt", true))
+    val geminiInterrupt = _geminiInterrupt.asStateFlow()
+    fun setGeminiInterrupt(enabled: Boolean) {
+        _geminiInterrupt.value = enabled
+        prefs.edit { putBoolean("gemini_interrupt", enabled) }
+    }
+
+    fun usesLive(provider: Provider) = when (provider) {
+        Provider.GEMINI -> geminiLive.value
+        Provider.CHATGPT -> liveVoice.value
+        else -> false
+    }
+
     private val _liveVoice = MutableStateFlow(prefs.getBoolean(KEY_LIVE_VOICE, true))
 
     /** ChatGPT answers speech to speech (its own voice, OpenAI Realtime) instead of read-aloud text. */
@@ -111,14 +155,14 @@ class TalkSettings(context: Context) {
     }
 
     private val _liveModel = MutableStateFlow(
-        AiModel.byId(prefs.getString(KEY_LIVE_MODEL, null))?.takeIf { it.live } ?: AiModel.GPT_REALTIME,
+        AiModel.byId(prefs.getString(KEY_LIVE_MODEL, null))?.takeIf { it in AiModel.LIVE } ?: AiModel.GPT_REALTIME,
     )
 
     /** The speech-to-speech model for ChatGPT's voice mode. */
     val liveModel: StateFlow<AiModel> = _liveModel.asStateFlow()
 
     fun setLiveModel(model: AiModel) {
-        if (!model.live) return
+        if (model !in AiModel.LIVE) return
         _liveModel.value = model
         prefs.edit { putString(KEY_LIVE_MODEL, model.id) }
     }
@@ -196,12 +240,13 @@ class TalkSettings(context: Context) {
     }
 
     private fun loadModel(provider: Provider): AiModel =
-        AiModel.byId(prefs.getString(modelKey(provider), null))?.takeIf { it.provider == provider }
+        AiModel.byId(prefs.getString(modelKey(provider), null))?.takeIf { it.provider == provider && !it.live }
             ?: AiModel.defaultFor(provider)
 
     private fun hintFor(key: String?): String? = key?.let { "…" + it.takeLast(HINT_CHARS) }
 
     companion object {
+        private const val PAUSE_MS = 15 * 60 * 1000L
         /** The choices offered on the phone, in dollars; null = no limit. */
         val LIMIT_CHOICES_USD: List<Int?> = listOf(null, 1, 2, 5, 10, 20)
 

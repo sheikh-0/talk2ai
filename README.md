@@ -2,15 +2,25 @@
 
 Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Auto screen, tap the mic, ask anything, and hear the answer through the car speakers. With **Keep the conversation going** on, it listens again for a few seconds after each answer, so you can follow up without touching the screen.
 
-## Drive mode in 0.8
+## Gemini 4 Live in 0.9
+
+Select **Assistant → Gemini**, save a [Google AI Studio API key](https://aistudio.google.com/app/apikey) and leave **Gemini 4 Live** on. A key saved for Gemini in 0.8 still works if its project permits Live sessions. **Test Gemini Live** sends one fixed text request and checks that audio comes back. It uses no microphone, profile or location and plays no sound. For full conversations, tap Talk or say “Yo Gemini” in Drive mode with provider selection enabled.
+
+The Live option streams speech directly to Google and receives audio in the selected voice. Choose Zephyr, Kore, Puck or Charon. **Interrupt by voice** keeps streaming during replies so you can speak over the assistant. Turn it off if car speakers cause false interruptions. The Android speech packs are still needed for the separate destination check. Saved facts, recent turns and optional location are included when the session opens.
+
+[Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live) supports eligible free projects. Check the project's [Live limits](https://aistudio.google.com/docs/rate-limits#gemini-4-live) and [pricing](https://aistudio.google.com/docs/pricing#gemini-4-live). Live mode leaves Google Search and Maps grounding off. Navigation uses the app's own map handoff. A failed Live request ends the session. Turn Live off explicitly to use Gemini text models and Android speech. The app estimates costs at paid list prices and applies any monthly limit even for a free key. The app cannot detect your billing tier.
+
+## Drive mode
 
 While parked, choose an assistant, configure its key, grant microphone access and enable **Drive mode** on the phone. For Android Auto directions, open Talk2AI once on the car so the host can supply a car session. Allow notifications for a stop button. The first start unpacks the offline English model and can take several seconds. The phone mic needs to be within earshot.
+
+**Start Drive mode above 10 km/h** is optional and off by default. While the phone app is visible and active, it uses precise GPS speed and waits for at least six seconds of reliable readings above 10 km/h. This can also trigger as a passenger or on a bike. The app stops checking speed when it leaves the foreground or Drive mode starts. Once running, Drive mode continues if you lock the phone. Stop pauses auto-start for 15 minutes. You can start manually at any time. Location sharing with the assistant is controlled separately.
 
 Say **Hey Jarvis**, pause and wait for the tone, then ask your question. At the end of the conversation the app returns to local wake detection. Drive mode stays on for at most eight hours, including while locked. Stop it using the ongoing notification or the phone switch. It uses battery. It does not replace the vehicle's assistant button.
 
 Enable **Choose assistant by voice** to address a provider for one conversation. Say “Yo Claude”, “Yo Dot”, “Yo Gemini”, or “Yo ChatGPT” (also “Yo Chat” or “Yo GPT”). Follow-ups stay with that provider. “Hey Jarvis” and taps use the phone default. Provider changes clear the transcript. Configure each provider first. Dot still depends on Slack notification replies and has no access to the app's memory or car tools.
 
-For mixed-language directions try ChatGPT voice mode, or choose **I speak** and **Second language** on Android 14+ with both speech packs installed. Android's recognizer may ignore switching. Ask “Отвези меня на רחוב דיזנגוף 50, תל אביב”. Wait for the address check, then say a clear “да”, “כן” or “yes” in a recognized language. An ambiguous reply or silence cancels. The check uses Android speech recognition and installed reading voices even for live conversations. A missing voice can prevent confirmation. Try again with the full corrected destination. Exact addresses saved by voice as home, work, school or place.* can skip readback. The map app resolves the final address.
+For mixed-language directions try Gemini 4 Live or ChatGPT voice mode, or choose **I speak** and **Second language** on Android 14+ with both speech packs installed. Android's recognizer may ignore switching. Ask “Отвези меня на רחוב דיזנגוף 50, תל אביב”. Wait for the address check, then say a clear “да”, “כן” or “yes” in a recognized language. An ambiguous reply or silence cancels. The check uses Android speech recognition and installed reading voices even for live conversations. A missing voice can prevent confirmation. Try again with the full corrected destination. Exact addresses saved by voice as home, work, school or place.* can skip readback. The map app resolves the final address.
 
 Say “Remember that my work address is …”, “Change my work address to …” or “Forget my work address”. Check **About you** for up to 32 saved facts and a per-item Forget button. New conversation clears recent turns and leaves these facts in place. The original profile note is edited manually. Saved facts and your note are shared with each selected non-Dot assistant. They do not sync across phones.
 
@@ -21,10 +31,10 @@ Tap the split-pane icon on the car screen for a standard Android Auto pane with 
 ## How it works
 
 - Taps use the car or phone mic. Wake phrases use the phone mic. Text mode prefers Android on-device speech recognition.
-- What you said goes to the assistant you picked in the phone app, with your own API key for it: **Claude** (Anthropic), **ChatGPT** (OpenAI) or **Gemini** (Google AI Studio). Each offers three models, from strongest to cheapest. An optional monthly spending limit covers all of them together.
+- What you said goes to the assistant you picked in the phone app, with your own API key for it: **Claude** (Anthropic), **ChatGPT** (OpenAI) or **Gemini** (Google AI Studio). Each offers three text models, from strongest to cheapest. An optional monthly spending limit covers all of them together.
 - **Dot** (your ChatGPT dot, **experimental**) works differently: there's no API for dots, so Talk2AI messages your dot in Slack, as you, and reads its messages out as they arrive. Dot keeps its own memory and runs on your ChatGPT plan; nothing is billed through Talk2AI. Setup below.
-- **Web search** (on by default) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
-- The answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German, Portuguese).
+- **Web search** (on by default outside Gemini Live) lets the assistant look up weather, traffic, news and other live information. It searches only when a question needs it. A searching answer takes longer, often 10 to 20 seconds, and costs more, mostly for reading the results: about 3¢ on the cheapest models, up to about 12¢ on the strongest.
+- In text mode, the answer is read by the phone's **text-to-speech** in the language you picked (English, Hebrew, Russian, Ukrainian, French, Spanish, German, Portuguese).
 - The conversation stays in memory until a provider change, **New conversation** or process exit.
 - **ChatGPT voice mode** (on by default with ChatGPT): speech to speech through OpenAI's Realtime API. It hears you directly and answers in its own voice; the microphone is muted while it speaks (tap the circle to stop it). Looking things up goes through ChatGPT's text model with web search. Roughly 5 to 10 cents a minute (mini: about a third).
 - **About you**: a note the assistant reads before every conversation (home and work addresses, languages, music), so "take me home" works.
@@ -63,7 +73,7 @@ One-time setup in the Play Console:
 1. **Create app**: name Talk2AI, app, free.
 2. **Test and release → Setup → Advanced settings → Form factors**: add **Android Auto** and accept its terms.
 3. **Testing → Internal testing → Testers**: pick the same email list as Car-a-oki.
-4. **App content**: the microphone permission means Play wants a **privacy policy** URL: use https://github.com/sheikh-0/talk2ai/blob/main/PRIVACY.md. The **Data safety** form should match it: audio is turned into text by Android's recognizer (on the phone when supported) and not kept; the recognized text is sent to the chosen AI provider to answer, encrypted in transit, and not stored by the app; API keys stay on the phone; no analytics. Notification access (Dot only) is used to reply to Slack notifications from the user's dot; their text is never read or kept.
+4. **App content**: the microphone permission means Play wants a **privacy policy** URL: use https://github.com/sheikh-0/talk2ai/blob/main/PRIVACY.md. The **Data safety** form should match it: Live modes stream microphone audio directly to Google or OpenAI. Text modes use Android speech recognition and send the recognized text to the provider. The app keeps no audio or conversation log. API keys authenticate requests. There are no analytics. Notification access (Dot only) is used to reply to Slack notifications from the user's dot; their text is never read or kept.
 
 Each release:
 1. Raise `versionCode` in `app/build.gradle.kts`, then `./gradlew bundleRelease`.
@@ -78,8 +88,7 @@ The Play Store icon (512 × 512) is `play/icon-512.png`.
 
 - Needs Android 13+ and a car that supports Car App API level 5 (car microphone).
 - Car and wake turns require audio focus. If focus is unavailable, enable drive mode from the phone while parked and try again.
-- You can't interrupt an answer by talking; tap stop. (Hearing you over the car speakers needs echo cancellation.)
-- ChatGPT and Gemini haven't been tried with real keys yet.
+- Voice interruption is available in Gemini 4 Live. Tap Stop in any mode to end the conversation.
 - Both screens use the same NAVIGATION app category. Switching to the pane does not guarantee that another app’s map will stay visible.
 
 ## Development

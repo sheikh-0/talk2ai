@@ -87,6 +87,13 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
             onChange = actions.onDrive,
         )
         SwitchRow(
+            title = "Start Drive mode above 10 km/h",
+            caption = "Check GPS speed only while this phone screen is open. After 6 seconds above 10 km/h, start listening for wake phrases. This can also trigger as a passenger. Stop pauses auto-start for 15 minutes.",
+            checked = ui.autoDrive,
+            onChange = actions.onAutoDrive,
+        )
+        ui.autoDriveStatus?.let { Caption(it) }
+        SwitchRow(
             title = "Choose assistant by voice",
             caption = "In drive mode, say “Yo Claude”, “Yo Dot”, “Yo Gemini” or “Yo ChatGPT”. “Hey Jarvis” uses your default. Each needs its own setup.",
             checked = ui.namedWake,
@@ -157,7 +164,7 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
         HorizontalDivider()
         LanguagePicker(
             title = "Second language",
-            caption = "For mixed addresses. Download both speech packs. Android 14+ recognizers may support switching. ChatGPT voice hears both directly.",
+            caption = "For mixed addresses. Download both speech packs. Android 14+ recognizers may support switching. Gemini Live and ChatGPT voice hear both directly.",
             options = listOf(null) + SpeechLanguage.entries.filter { it != ui.language },
             selected = ui.secondLanguage?.takeIf { it != ui.language },
             label = { it?.label ?: "Off" },
@@ -191,7 +198,7 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Reading voice", style = MaterialTheme.typography.titleSmall)
-                Caption("Answers are read by the phone's text-to-speech. Pick its voice and speed in Android's settings.")
+                Caption("Used for text replies and destination checks. Pick the voice and speed in Android's settings.")
             }
             TextButton(onClick = actions.onVoiceSettings) { Text("Open") }
         }

@@ -12,11 +12,15 @@ own, collects no analytics, and keeps no record of your conversations.
 
 **Drive mode and wake phrases.** When you enable drive mode, the phone microphone listens for wake phrases using an offline Vosk model. This continues while locked until you stop the mode, Android stops the service or eight hours elapse. Wake audio is processed in memory and is neither saved nor sent to a provider. The wake detector pauses during a conversation. A detected phrase starts a conversation through the default provider or, if enabled, the assistant named in the wake phrase. As with other speech recognition, false triggers are possible. Stop the mode from the phone or notification.
 
-**Your voice.** While a conversation is running, the app records from the car's microphone (or the
+**Optional automatic Drive mode.** When you enable GPS auto-start, Talk2AI checks speed using precise location while the phone app is visible and active. Sustained speeds over 10 km/h can start the microphone service, including when you are a passenger. GPS monitoring for this feature ends when the app leaves the foreground or Drive mode starts. The speed detector stores no position history and sends no location to a provider. Sharing location for answers is a separate setting. Turning off automatic start does not stop a running Drive mode. Use its Stop control.
+
+**Your voice in text mode.** While a conversation is running, the app records from the car's microphone (or the
 phone's) and passes the audio to Android's speech recognizer to turn it into text. When the phone
 supports on-device recognition, that happens on the phone. If it doesn't, Android's default speech
 recognition service is used, which may send the audio to its provider (usually Google) under that
 provider's privacy policy. The app itself does not save any audio.
+
+**Gemini 4 Live.** When Gemini is selected, Live mode is on by default, including after an upgrade. It sends microphone audio to Google during the conversation, along with your prompt context, recent turns, saved profile and optional location. Google sends back audio, transcriptions and requested actions. With “Interrupt by voice” enabled the microphone keeps streaming while Gemini speaks. Turn it off to pause transmission during playback. Turn off Gemini 4 Live to use Android speech recognition instead. The “Test Gemini Live” button sends a fixed test sentence without your personal context or microphone audio. Google handles data according to its [Gemini API terms](https://ai.google.dev/gemini-api/terms), which vary by region and billing status.
 
 **ChatGPT voice mode.** If you choose ChatGPT with "Voice mode" on, the app streams the microphone
 audio itself (not just text) to OpenAI's Realtime API while a conversation is running, and OpenAI
@@ -58,7 +62,7 @@ YouTube Music uses the notification access you grant; the app doesn't read other
 for this.
 
 **Web search.** When "Search the web" is on, the provider you picked may search the web to answer.
-The search is run by that provider, not by the app.
+The provider runs the search. Gemini 4 Live does not use Google Search or Maps grounding.
 
 **Your API key.** You enter your own API key for each provider (for Dot, a Slack user token). Each key is stored only on the phone,
 in the app's private storage, and is excluded from Android backup and device transfer. It is sent

@@ -4,6 +4,7 @@ import app.talk2ai.assistant.AiModel
 import app.talk2ai.assistant.ApiUsage
 import app.talk2ai.assistant.Provider
 import app.talk2ai.settings.SpeechLanguage
+import app.talk2ai.settings.GeminiVoice
 import app.talk2ai.talk.TalkState
 
 /** Everything the phone screen shows. */
@@ -26,10 +27,15 @@ data class PhoneUi(
     /** null: answers come in the language the user speaks. */
     val answerLanguage: SpeechLanguage? = null,
     val endWord: Boolean = true,
+    val geminiLive: Boolean = true,
+    val geminiVoice: GeminiVoice = GeminiVoice.Zephyr,
+    val geminiInterrupt: Boolean = true,
     val liveVoice: Boolean = false,
     val liveModel: AiModel = AiModel.GPT_REALTIME,
     val profile: String = "",
     val facts: Map<String, String> = emptyMap(),
+    val autoDrive: Boolean = false,
+    val autoDriveStatus: String? = null,
     val drive: Boolean = false,
     val namedWake: Boolean = false,
     val conversationProvider: Provider = provider,
@@ -59,9 +65,14 @@ class PhoneActions(
     val onAllowLocation: () -> Unit = {},
     val onSelectAnswerLanguage: (SpeechLanguage?) -> Unit = {},
     val onEndWord: (Boolean) -> Unit = {},
+    val onCheckGemini: suspend () -> String = { "" },
+    val onGeminiLive: (Boolean) -> Unit = {},
+    val onGeminiVoice: (GeminiVoice) -> Unit = {},
+    val onGeminiInterrupt: (Boolean) -> Unit = {},
     val onLiveVoice: (Boolean) -> Unit = {},
     val onSelectLiveModel: (AiModel) -> Unit = {},
     val onNamedWake: (Boolean) -> Unit = {},
+    val onAutoDrive: (Boolean) -> Unit = {},
     val onDrive: (Boolean) -> Unit = {},
     val onSecondLanguage: (SpeechLanguage?) -> Unit = {},
     val onForget: (String) -> Unit = {},

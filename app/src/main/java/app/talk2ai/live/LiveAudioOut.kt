@@ -12,11 +12,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.Closeable
 
+internal interface VoiceOutput : Closeable {
+    fun play(pcm: ByteArray)
+    suspend fun awaitPlayed()
+}
+
 /**
  * Plays the model's voice (24 kHz 16-bit mono PCM) as it streams in, as assistant speech, so the
  * car plays it through its speakers like the read-aloud answers.
  */
-class LiveAudioOut : Closeable {
+internal class LiveAudioOut : VoiceOutput {
     private val track = AudioTrack.Builder()
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -60,13 +65,13 @@ class LiveAudioOut : Closeable {
     }
 
     /** Queues [pcm] to play after what is already queued. */
-    fun play(pcm: ByteArray) {
+    override fun play(pcm: ByteArray) {
         framesQueued += pcm.size / BYTES_PER_FRAME
         chunks.trySend(pcm)
     }
 
     /** Waits until everything queued so far has been heard. */
-    suspend fun awaitPlayed() {
+    override suspend fun awaitPlayed() {
         val limit = android.os.SystemClock.elapsedRealtime() + 60_000
         while ((track.playbackHeadPosition.toLong() and UNSIGNED) < framesQueued) {
             check(!failed && android.os.SystemClock.elapsedRealtime() < limit) { "Audio output stalled" }

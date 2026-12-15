@@ -104,6 +104,7 @@ class DriveService : Service() {
     override fun onDestroy() {
         if (instance === this) {
             instance = null
+            AppGraph.settings.pauseAutoDrive()
             enabled.value = false
             scope.cancel()
             AppGraph.engine.stop()

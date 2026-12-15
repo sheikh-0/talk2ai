@@ -7,6 +7,15 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import app.talk2ai.wake.DriveService
+import app.talk2ai.wake.DriveMonitor
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -37,6 +46,42 @@ class MainActivity : ComponentActivity() {
         micAllowed.value = granted
     }
 
+    private val monitor = DriveMonitor(this)
+    private val autoStatus = MutableStateFlow<String?>(null)
+    private val autoPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        locationAllowed.value = AppGraph.location.allowed()
+        if (monitor.precise()) AppGraph.settings.setAutoDrive(true)
+        else autoStatus.value = "GPS auto-start needs precise location. Enable it in Android settings."
+    }
+
+    private fun observeAutoDrive() {
+        val settings = AppGraph.settings
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                combine(settings.autoDrive, DriveService.active, micAllowed, AppGraph.engine.state) { auto, drive, mic, talk ->
+                    auto && mic && !drive && !talk.active
+                }.distinctUntilChanged().collectLatest { watch ->
+                    if (!watch) {
+                        if (settings.autoDrive.value) autoStatus.value = null
+                        return@collectLatest
+                    }
+                    val pause = settings.autoDriveDelay()
+                    if (pause > 0) {
+                        autoStatus.value = "Auto-start paused. You can turn on Drive mode manually."
+                        delay(pause)
+                    }
+                    autoStatus.value = null
+                    monitor.watch({ autoStatus.value = it }) {
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && settings.autoDrive.value &&
+                            !DriveService.active.value && !AppGraph.engine.state.value.active && settings.autoDriveDelay() == 0L) {
+                            startDrive()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startDrive() }
 
     private fun startDrive() {
@@ -44,6 +89,8 @@ class MainActivity : ComponentActivity() {
             ContextCompat.startForegroundService(this, Intent(this, DriveService::class.java))
         } catch (_: IllegalStateException) {
             DriveService.error.value = "Start drive mode while the phone app is visible."
+        } catch (_: SecurityException) {
+            DriveService.error.value = "Allow microphone access before starting Drive mode."
         }
     }
 
@@ -53,6 +100,7 @@ class MainActivity : ComponentActivity() {
         val engine = AppGraph.engine
         val settings = AppGraph.settings
         val usage = AppGraph.usage
+        observeAutoDrive()
         val actions = PhoneActions(
             onTalk = { AppGraph.talk(PhoneMicInput(this)) },
             onStop = engine::stop,
@@ -80,9 +128,23 @@ class MainActivity : ComponentActivity() {
             onShareLocation = settings::setShareLocation,
             onSelectAnswerLanguage = settings::setAnswerLanguage,
             onEndWord = settings::setEndWord,
+            onCheckGemini = AppGraph::testGemini,
+            onGeminiLive = settings::setGeminiLive,
+            onGeminiVoice = settings::setGeminiVoice,
+            onGeminiInterrupt = settings::setGeminiInterrupt,
             onLiveVoice = settings::setLiveVoice,
             onSelectLiveModel = settings::setLiveModel,
             onNamedWake = settings::setNamedWake,
+            onAutoDrive = { enabled ->
+                autoStatus.value = null
+                if (!enabled) settings.setAutoDrive(false)
+                else {
+                    // Granting location solely for speed checks must not start sharing addresses.
+                    if (!AppGraph.location.allowed()) settings.setShareLocation(false)
+                    autoPermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
+                }
+            },
             onDrive = { enabled ->
                 if (!enabled) stopService(Intent(this, DriveService::class.java))
                 else if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -118,11 +180,16 @@ class MainActivity : ComponentActivity() {
             val location by locationAllowed.collectAsStateWithLifecycle()
             val answerLanguage by settings.answerLanguage.collectAsStateWithLifecycle()
             val endWord by settings.endWord.collectAsStateWithLifecycle()
+            val geminiLive by settings.geminiLive.collectAsStateWithLifecycle()
+            val geminiVoice by settings.geminiVoice.collectAsStateWithLifecycle()
+            val geminiInterrupt by settings.geminiInterrupt.collectAsStateWithLifecycle()
             val liveVoice by settings.liveVoice.collectAsStateWithLifecycle()
             val liveModel by settings.liveModel.collectAsStateWithLifecycle()
             val profile by settings.profile.collectAsStateWithLifecycle()
             val namedWake by settings.namedWake.collectAsStateWithLifecycle()
             val conversationProvider by AppGraph.conversationProvider.collectAsStateWithLifecycle()
+            val autoDrive by settings.autoDrive.collectAsStateWithLifecycle()
+            val autoDriveStatus by autoStatus.collectAsStateWithLifecycle()
             val drive by DriveService.active.collectAsStateWithLifecycle()
             val error by DriveService.error.collectAsStateWithLifecycle()
             val facts by settings.facts.collectAsStateWithLifecycle()
@@ -130,7 +197,9 @@ class MainActivity : ComponentActivity() {
             val ui = PhoneUi(
                 talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
                 shareLocation, location, answerLanguage, endWord, liveVoice = liveVoice, liveModel = liveModel, profile = profile,
+                geminiLive = geminiLive, geminiVoice = geminiVoice, geminiInterrupt = geminiInterrupt,
                 namedWake = namedWake, conversationProvider = conversationProvider,
+                autoDrive = autoDrive, autoDriveStatus = autoDriveStatus,
                 facts = facts, drive = drive, driveError = error, secondLanguage = second,
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }

@@ -29,6 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +44,7 @@ import app.talk2ai.assistant.AiModel
 import app.talk2ai.assistant.ApiUsage
 import app.talk2ai.assistant.Provider
 import app.talk2ai.settings.TalkSettings
+import app.talk2ai.settings.GeminiVoice
 import java.util.Locale
 
 /** Who answers (provider, key, model), web search, the monthly limit and what it has cost. */
@@ -61,22 +64,58 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
                 HorizontalDivider()
                 LiveVoice(ui.liveVoice, ui.liveModel, actions)
             }
-            if (ui.keyHint != null) {
+            val nativeGemini = ui.provider == Provider.GEMINI && ui.geminiLive
+            if (ui.provider == Provider.GEMINI) {
+                HorizontalDivider()
+                SwitchRow(
+                    title = "Gemini 4 Live",
+                    caption = "Send speech directly to Gemini and hear its voice. Works on eligible free projects without Search or Maps grounding. Turn off to use text models.",
+                    checked = ui.geminiLive,
+                    onChange = actions.onGeminiLive,
+                )
+                if (nativeGemini) {
+                    Text("Voice", style = MaterialTheme.typography.titleSmall)
+                    Choice(GeminiVoice.entries, ui.geminiVoice, { it.name }, actions.onGeminiVoice)
+                    SwitchRow(
+                        title = "Interrupt by voice",
+                        caption = "Keep the microphone streaming during replies. Turn off if speaker echo cuts answers short.",
+                        checked = ui.geminiInterrupt,
+                        onChange = actions.onGeminiInterrupt,
+                    )
+                    Caption("Estimates use paid rates even on the free tier. Google determines actual charges and quotas.")
+                    if (ui.keyHint != null) key(ui.keyHint, ui.geminiVoice, ui.geminiInterrupt) {
+                        val scope = rememberCoroutineScope()
+                        var checking by remember { mutableStateOf(false) }
+                        var result by remember { mutableStateOf<String?>(null) }
+                        OutlinedButton(enabled = !checking && !ui.talk.active, onClick = {
+                            checking = true
+                            result = null
+                            scope.launch {
+                                try { result = actions.onCheckGemini() } finally { checking = false }
+                            }
+                        }) { Text(if (checking) "Checking…" else "Test Gemini Live") }
+                        Caption(result ?: "Checks for audio with one test request. No microphone, profile or location.")
+                    }
+                }
+            }
+            if (!nativeGemini && ui.keyHint != null) {
                 HorizontalDivider()
                 ModelPicker(ui.model, actions.onSelectModel)
                 if (ui.provider == Provider.CHATGPT && ui.liveVoice) {
                     Caption("In voice mode this model only looks things up on the web for the voice model.")
                 }
             }
-            HorizontalDivider()
-            SwitchRow(
-                title = "Search the web",
-                caption = "For weather, traffic, news and other live questions. The assistant searches only when it " +
-                    "needs to. A searching answer takes longer (often 10 to 20 seconds) and costs about " +
-                    "${formatCents(ui.model.searchExchangeUsd)} with ${ui.model.shortLabel}, mostly for reading the results.",
-                checked = ui.webSearch,
-                onChange = actions.onWebSearch,
-            )
+            if (!nativeGemini) {
+                HorizontalDivider()
+                SwitchRow(
+                    title = "Search the web",
+                    caption = "For weather, traffic, news and other live questions. The assistant searches only when it " +
+                        "needs to. A searching answer takes longer (often 10 to 20 seconds) and costs about " +
+                        "${formatCents(ui.model.searchExchangeUsd)} with ${ui.model.shortLabel}, mostly for reading the results.",
+                    checked = ui.webSearch,
+                    onChange = actions.onWebSearch,
+                )
+            }
             HorizontalDivider()
             LimitPicker(ui.monthlyLimitUsd, actions.onSelectLimit)
             HorizontalDivider()
@@ -116,6 +155,8 @@ private fun SlackReplies(allowed: Boolean, onAllow: () -> Unit) {
 }
 
 private fun providerCaption(provider: Provider): String = when (provider) {
+    Provider.CHATGPT -> "Use your OpenAI API key. Voice mode sends speech directly to OpenAI."
+    Provider.GEMINI -> "Use a Gemini API key from Google AI Studio. Live mode streams audio to Google and supports mixed-language requests."
     Provider.DOT ->
         "Experimental: works only while a Slack notification from your dot is on the phone, and Slack often " +
             "doesn't send one. Talks to your ChatGPT dot in its Slack direct messages, and reads its messages out " +

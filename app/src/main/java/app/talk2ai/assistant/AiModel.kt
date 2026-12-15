@@ -16,7 +16,7 @@ enum class AiModel(
     val usdPerSearch: Double,
     /** Claude only: whether the server retries a safety refusal on a fallback model (Haiku has none). */
     val serverFallback: Boolean = false,
-    /** A speech-to-speech model for ChatGPT's voice mode; its prices here are for audio tokens. */
+    /** Live voice prices here are for audio tokens. */
     val live: Boolean = false,
 ) {
     CLAUDE_OPUS(Provider.CLAUDE, "claude-opus-5-5", "Claude Opus 5.5", "Opus", Tier.BEST, 4.0, 20.0, CLAUDE_SEARCH, serverFallback = true),
@@ -27,6 +27,7 @@ enum class AiModel(
     GPT_LUNA(Provider.CHATGPT, "gpt-6-luna", "GPT-6 Luna", "Luna", Tier.CHEAPEST, 0.10, 0.50, OPENAI_SEARCH),
     GPT_REALTIME(Provider.CHATGPT, "gpt-realtime-2.1", "GPT Realtime 2.1", "Realtime", Tier.BEST, 32.0, 64.0, 0.0, live = true),
     GPT_REALTIME_MINI(Provider.CHATGPT, "gpt-realtime-2.1-mini", "GPT Realtime 2.1 mini", "Realtime mini", Tier.CHEAPEST, 10.0, 20.0, 0.0, live = true),
+    GEMINI_LIVE(Provider.GEMINI, "gemini-4-live", "Gemini 4 Live", "Live", Tier.BALANCED, 3.0, 12.0, 0.0, live = true),
     GEMINI_CARBON(Provider.GEMINI, "gemini-4-carbon", "Gemini 4 Carbon", "Carbon", Tier.BEST, 4.0, 20.0, GEMINI_SEARCH),
     GEMINI_HYDROGEN(Provider.GEMINI, "gemini-4-hydrogen", "Gemini 4 Hydrogen", "Hydrogen", Tier.BALANCED, 1.5, 7.5, GEMINI_SEARCH),
     GEMINI_FLASH_LITE(Provider.GEMINI, "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "Flash-Lite", Tier.CHEAPEST, 0.25, 1.50, GEMINI_SEARCH),
@@ -60,7 +61,7 @@ enum class AiModel(
         fun of(provider: Provider): List<AiModel> = entries.filter { it.provider == provider && !it.live }
 
         /** ChatGPT's speech-to-speech models, for voice mode. */
-        val LIVE: List<AiModel> get() = entries.filter { it.live }
+        val LIVE: List<AiModel> get() = entries.filter { it.live && it.provider == Provider.CHATGPT }
 
         /** Claude defaults to its strongest model; the others to their everyday one. */
         fun defaultFor(provider: Provider): AiModel = when (provider) {

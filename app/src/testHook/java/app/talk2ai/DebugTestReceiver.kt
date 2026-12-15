@@ -19,7 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * (`-f 32` reaches the app even before it was first opened).
  * `--es action stop|new` stops or resets the conversation instead.
  * `--es provider CHATGPT`, `--es model gpt-6-luna`, `--ez search false` change settings first;
- * with ChatGPT, `--ez live true` sends the recording to its voice mode.
+ * with ChatGPT or Gemini, `--ez live true` sends the recording to its voice mode.
  * `--es action key` saves files/api.key as the API key and deletes the file. Copy the key in
  * through stdin (`run-as … sh -c 'cat > files/api.key' < file`), never on a command line:
  * logcat records adb command lines.
@@ -128,9 +128,12 @@ class DebugTestReceiver : BroadcastReceiver() {
         }
         val onDevice = intent.getBooleanExtra("ondevice", true)
         val engine = AppGraph.engine
-        // `--ez live true`: ChatGPT's voice mode hears the recording instead.
-        if (intent.hasExtra("live")) settings.setLiveVoice(intent.getBooleanExtra("live", false))
-        if (settings.liveVoice.value && settings.provider.value == Provider.CHATGPT) {
+        // `--ez live true`: native voice mode hears the recording instead.
+        if (intent.hasExtra("live")) {
+            val enabled = intent.getBooleanExtra("live", false)
+            if (settings.provider.value == Provider.GEMINI) settings.setGeminiLive(enabled) else settings.setLiveVoice(enabled)
+        }
+        if (settings.usesLive(settings.provider.value)) {
             AppGraph.talk(WavFileInput(file))
         } else {
             engine.start(AppGraph.listener(WavFileInput(file), onDevice = { onDevice }))

@@ -4,6 +4,10 @@ import android.content.ComponentName
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.Turn
 import app.talk2ai.live.RealtimeConversation
+import app.talk2ai.live.GeminiLiveConversation
+import app.talk2ai.live.GeminiSocket
+import app.talk2ai.live.checkGeminiLive
+import app.talk2ai.talk.LiveConversation
 import okhttp3.OkHttpClient
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -63,8 +67,19 @@ object AppGraph {
     lateinit var location: PhoneLocation
         private set
 
-    /** Builds a ChatGPT voice-mode conversation on a microphone; set up in [init]. */
-    private lateinit var liveConversation: (AudioInput) -> RealtimeConversation?
+    /** Capture the chosen provider for this session, including named wake overrides. */
+    private lateinit var liveConversation: (Provider, AudioInput) -> LiveConversation?
+
+    private val liveClient by lazy { OkHttpClient.Builder().pingInterval(LIVE_PING_S, TimeUnit.SECONDS).build() }
+
+    suspend fun testGemini(): String {
+        if (engine.state.value.active) return "End the conversation before testing."
+        limitMessage()?.let { return it }
+        val key = settings.apiKey(Provider.GEMINI)?.takeIf(String::isNotBlank) ?: return Provider.GEMINI.noKeyMessage
+        return checkGeminiLive(
+            { GeminiSocket(liveClient, key, it) }, settings.geminiVoice.value, settings.geminiInterrupt.value, usage::add,
+        )
+    }
 
     /** The car session's context while the app is open on the car screen; set by the car session. */
     @Volatile
@@ -139,25 +154,34 @@ object AppGraph {
         )
         // ChatGPT's voice mode looks things up through the text model, which can search the web.
         val lookUp = UsageRecordingAssistant(TracingAssistant(http(OpenAiProtocol)), usage::add)
-        val liveClient = OkHttpClient.Builder().pingInterval(LIVE_PING_S, TimeUnit.SECONDS).build()
-        liveConversation = { input ->
-            settings.apiKey(Provider.CHATGPT)?.takeIf(String::isNotBlank)?.let { key ->
-                RealtimeConversation(
+        liveConversation = { provider, input ->
+            settings.apiKey(provider)?.takeIf(String::isNotBlank)?.let { key ->
+                val prompt: suspend (List<Turn>) -> String = { history ->
+                    AssistantPrompt.system(
+                        today = LocalDate.now(),
+                        languageName = language(),
+                        webSearch = provider == Provider.CHATGPT && settings.webSearch.value,
+                        place = place(),
+                        answerLanguageName = answerLanguage(),
+                        profile = settings.about(),
+                        live = true,
+                        earlier = history,
+                    )
+                }
+                if (provider == Provider.GEMINI) GeminiLiveConversation(
+                    open = { setup -> GeminiSocket(liveClient, key, setup) },
+                    input = input,
+                    instructions = prompt,
+                    voice = settings.geminiVoice.value,
+                    interrupt = settings.geminiInterrupt.value,
+                    followUp = settings.followUp::value,
+                    blocked = ::limitMessage,
+                    onUsage = usage::add,
+                ) else RealtimeConversation(
                     client = liveClient,
                     key = key,
                     model = settings.liveModel.value,
-                    instructions = { history ->
-                        AssistantPrompt.system(
-                            today = LocalDate.now(),
-                            languageName = language(),
-                            webSearch = settings.webSearch.value,
-                            place = place(),
-                            answerLanguageName = answerLanguage(),
-                            profile = settings.about(),
-                            live = true,
-                            earlier = history,
-                        )
-                    },
+                    instructions = prompt,
                     input = input,
                     searchEnabled = settings.webSearch::value,
                     followUp = settings.followUp::value,
@@ -178,11 +202,7 @@ object AppGraph {
         }
     }
 
-    /**
-     * Starts a conversation on [input]: in ChatGPT's voice mode when it's chosen and can run (a key,
-     * money left this month), else by listening and reading answers aloud, which also explains
-     * what's missing.
-     */
+    /** Route taps through the drive service when it owns the phone recorder. */
     fun talk(input: AudioInput) {
         if (!DriveService.request(input)) startTurn(input)
     }
@@ -203,11 +223,17 @@ object AppGraph {
         }
         carTurn = input is CarMicInput || (wake && car != null)
         val source = if (wake) CuedInput(input) else input
-        val live = provider == Provider.CHATGPT && settings.liveVoice.value && limitMessage() == null
-        val conversation = if (live) liveConversation(source) else null
         val requireFocus = carTurn || wake
-        if (conversation != null) engine.startLive(listener(input), requireFocus, conversation)
-        else engine.start(listener(source), requireFocus)
+        if (settings.usesLive(provider)) {
+            val problem = limitMessage()
+            val conversation = if (problem == null) liveConversation(provider, source) else null
+            // Never reopen a failed Live request as a text session with a different model or quota.
+            engine.startLive(listener(input), requireFocus, conversation ?: LiveConversation { _, _ ->
+                problem ?: provider.noKeyMessage
+            })
+        } else {
+            engine.start(listener(source), requireFocus)
+        }
     }
 
     /** Listens on [input] in the chosen speech language. */
