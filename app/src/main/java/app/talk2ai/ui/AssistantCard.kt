@@ -57,9 +57,16 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
         }
         // Dot has no models, no search switch and nothing billed per answer.
         if (ui.provider.metered) {
+            if (ui.provider == Provider.CHATGPT) {
+                HorizontalDivider()
+                LiveVoice(ui.liveVoice, ui.liveModel, actions)
+            }
             if (ui.keyHint != null) {
                 HorizontalDivider()
                 ModelPicker(ui.model, actions.onSelectModel)
+                if (ui.provider == Provider.CHATGPT && ui.liveVoice) {
+                    Caption("In voice mode this model only looks things up on the web for the voice model.")
+                }
             }
             HorizontalDivider()
             SwitchRow(
@@ -76,6 +83,20 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
             Spending(ui.usage, ui.month, ui.monthlyLimitUsd, actions.onResetUsage)
         }
     }
+}
+
+@Composable
+private fun LiveVoice(enabled: Boolean, model: AiModel, actions: PhoneActions) {
+    SwitchRow(
+        title = "Voice mode",
+        caption = "ChatGPT hears you directly and answers in its own voice (OpenAI Realtime), like a phone call: " +
+            "quicker, more natural, and better with place names in other languages. It costs more: roughly " +
+            "5 to 10 cents a minute of talking, about a third of that with mini. Off: your words are recognized " +
+            "on the phone and the answer is read aloud.",
+        checked = enabled,
+        onChange = actions.onLiveVoice,
+    )
+    if (enabled) Choice(AiModel.LIVE, model, AiModel::shortLabel, actions.onSelectLiveModel)
 }
 
 @Composable

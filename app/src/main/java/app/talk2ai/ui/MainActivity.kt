@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
         val settings = AppGraph.settings
         val usage = AppGraph.usage
         val actions = PhoneActions(
-            onTalk = { engine.start(AppGraph.listener(PhoneMicInput(this))) },
+            onTalk = { AppGraph.talk(PhoneMicInput(this)) },
             onStop = engine::stop,
             onNewConversation = engine::newConversation,
             onAllowMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
             onShareLocation = settings::setShareLocation,
             onSelectAnswerLanguage = settings::setAnswerLanguage,
             onEndWord = settings::setEndWord,
+            onLiveVoice = settings::setLiveVoice,
+            onSelectLiveModel = settings::setLiveModel,
             onSaveProfile = settings::setProfile,
             onAllowLocation = {
                 askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -88,10 +90,12 @@ class MainActivity : ComponentActivity() {
             val location by locationAllowed.collectAsStateWithLifecycle()
             val answerLanguage by settings.answerLanguage.collectAsStateWithLifecycle()
             val endWord by settings.endWord.collectAsStateWithLifecycle()
+            val liveVoice by settings.liveVoice.collectAsStateWithLifecycle()
+            val liveModel by settings.liveModel.collectAsStateWithLifecycle()
             val profile by settings.profile.collectAsStateWithLifecycle()
             val ui = PhoneUi(
                 talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
-                shareLocation, location, answerLanguage, endWord, profile,
+                shareLocation, location, answerLanguage, endWord, liveVoice = liveVoice, liveModel = liveModel, profile = profile,
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }

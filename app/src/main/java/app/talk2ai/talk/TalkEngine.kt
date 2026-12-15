@@ -40,6 +40,12 @@ class TalkEngine(
         job = scope.launch { converse(listener) }
     }
 
+    /** Starts a live, speech-to-speech conversation, unless one is already running. */
+    fun startLive(live: LiveConversation) {
+        if (job?.isActive == true) return
+        job = scope.launch { converseLive(live) }
+    }
+
     /** Ends the current turn wherever it is: listening, waiting for the answer or speaking. */
     fun stop() {
         job?.cancel()
@@ -63,6 +69,43 @@ class TalkEngine(
             if (focused) focus.release()
             _state.value = TalkState(transcript = history.toList(), message = message)
         }
+    }
+
+    private suspend fun converseLive(live: LiveConversation) {
+        val focused = focus.acquire(onLost = ::stop)
+        var message: String? = null
+        try {
+            show(TalkState.Phase.LISTENING)
+            message = live.run(history.toList(), LiveState())
+        } finally {
+            if (focused) focus.release()
+            _state.value = TalkState(transcript = history.toList(), message = message)
+        }
+    }
+
+    /** Keeps the screen and the history up to date as a live conversation goes. */
+    private inner class LiveState : LiveEvents {
+        override fun listening() = show(TalkState.Phase.LISTENING, followUp = history.isNotEmpty())
+
+        override fun thinking() = show(TalkState.Phase.THINKING)
+
+        override fun speaking() = show(TalkState.Phase.SPEAKING)
+
+        override fun partial(text: String) = _state.update { it.copy(partial = text) }
+
+        override fun heard(text: String) {
+            if (text.isBlank()) return
+            history += Turn.user(text)
+            _state.update { it.copy(transcript = history.toList(), partial = null) }
+        }
+
+        override fun said(text: String) {
+            if (text.isBlank()) return
+            history += Turn.assistant(text)
+            _state.update { it.copy(transcript = history.toList()) }
+        }
+
+        override suspend fun act(action: AssistantAction): String? = actions.run(action)
     }
 
     /** Runs until the conversation ends; returns why, when it's worth showing. */

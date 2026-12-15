@@ -286,4 +286,49 @@ class TalkEngineTest {
         assertEquals(listOf("Playing Kino.", "Start YouTube Music once, then ask me again"), h.voice.said)
         assertEquals("Start YouTube Music once, then ask me again", h.engine.state.value.message)
     }
+
+    @Test
+    fun `a live conversation keeps the screen and the history, and runs its actions`() = runTest {
+        val h = harness()
+        val go = AssistantAction.Navigate("Rua Augusta 100, Lisboa")
+        val phases = mutableListOf<TalkState.Phase>()
+        var seenHistory: List<Turn>? = null
+        h.engine.startLive { history, events ->
+            seenHistory = history
+            events.listening(); phases += h.engine.state.value.phase
+            events.partial("Take me")
+            assertEquals("Take me", h.engine.state.value.partial)
+            events.heard("Take me to Rua Augusta")
+            events.thinking(); phases += h.engine.state.value.phase
+            events.speaking(); phases += h.engine.state.value.phase
+            events.said("On our way.")
+            events.act(go)
+        }
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Turn>(), seenHistory)
+        assertEquals(listOf(TalkState.Phase.LISTENING, TalkState.Phase.THINKING, TalkState.Phase.SPEAKING), phases)
+        assertEquals(listOf(Turn.user("Take me to Rua Augusta"), Turn.assistant("On our way.")), h.engine.state.value.transcript)
+        assertEquals(listOf(go), h.ran)
+        assertEquals(TalkState.Phase.IDLE, h.engine.state.value.phase)
+        assertNull(h.engine.state.value.message)
+        assertEquals(1, h.focus.released)
+        assertTrue(h.voice.said.isEmpty()) // the model speaks for itself
+    }
+
+    @Test
+    fun `a live conversation that fails shows why, and the next one carries the history`() = runTest {
+        val h = harness()
+        h.engine.startLive { _, events ->
+            events.heard("Hello")
+            events.said("Hi.")
+            "The OpenAI API key was rejected"
+        }
+        advanceUntilIdle()
+        assertEquals("The OpenAI API key was rejected", h.engine.state.value.message)
+        var seen: List<Turn>? = null
+        h.engine.startLive { history, _ -> seen = history; null }
+        advanceUntilIdle()
+        assertEquals(listOf(Turn.user("Hello"), Turn.assistant("Hi.")), seen)
+    }
 }

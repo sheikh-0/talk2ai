@@ -26,6 +26,8 @@ data class PhoneUi(
     /** null: answers come in the language the user speaks. */
     val answerLanguage: SpeechLanguage? = null,
     val endWord: Boolean = true,
+    val liveVoice: Boolean = false,
+    val liveModel: AiModel = AiModel.GPT_REALTIME,
     val profile: String = "",
 ) {
     val model: AiModel get() = models.getValue(provider)
@@ -51,5 +53,7 @@ class PhoneActions(
     val onAllowLocation: () -> Unit = {},
     val onSelectAnswerLanguage: (SpeechLanguage?) -> Unit = {},
     val onEndWord: (Boolean) -> Unit = {},
+    val onLiveVoice: (Boolean) -> Unit = {},
+    val onSelectLiveModel: (AiModel) -> Unit = {},
     val onSaveProfile: (String) -> Unit = {},
 )

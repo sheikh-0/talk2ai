@@ -1,6 +1,12 @@
 package app.talk2ai
 
 import android.content.ComponentName
+import app.talk2ai.assistant.Reply
+import app.talk2ai.assistant.Turn
+import app.talk2ai.live.RealtimeConversation
+import okhttp3.OkHttpClient
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
 import android.content.Context
 import androidx.car.app.CarContext
 import app.talk2ai.actions.MusicPlayer
@@ -49,6 +55,9 @@ object AppGraph {
     lateinit var location: PhoneLocation
         private set
 
+    /** Builds a ChatGPT voice-mode conversation on a microphone; set up in [init]. */
+    private lateinit var liveConversation: (AudioInput) -> RealtimeConversation?
+
     /** The car session's context while the app is open on the car screen; set by the car session. */
     @Volatile
     var car: CarContext? = null
@@ -73,12 +82,12 @@ object AppGraph {
             onError = { e -> Log.w(TAG, "Claude call failed: ${causes(e)}") },
         )
         val api = JsonApi()
-        fun http(protocol: Protocol) = HttpAssistant(
+        fun http(protocol: Protocol, search: () -> Boolean = settings.webSearch::value) = HttpAssistant(
             protocol = protocol,
             apiKey = { settings.apiKey(protocol.provider) },
             model = { settings.model(protocol.provider) },
             languageName = language,
-            webSearch = settings.webSearch::value,
+            webSearch = search,
             answerLanguageName = answerLanguage,
             about = about,
             place = place,
@@ -119,6 +128,35 @@ object AppGraph {
                 search = YouTubeMusicSearch(api),
             ),
         )
+        // ChatGPT's voice mode looks things up through the text model, which can search the web.
+        val lookUp = UsageRecordingAssistant(TracingAssistant(http(OpenAiProtocol) { true }), usage::add)
+        val liveClient = OkHttpClient.Builder().pingInterval(LIVE_PING_S, TimeUnit.SECONDS).build()
+        liveConversation = { input ->
+            settings.apiKey(Provider.CHATGPT)?.takeIf(String::isNotBlank)?.let { key ->
+                RealtimeConversation(
+                    client = liveClient,
+                    key = key,
+                    model = settings.liveModel.value,
+                    instructions = { history ->
+                        AssistantPrompt.system(
+                            today = LocalDate.now(),
+                            languageName = language(),
+                            webSearch = false,
+                            place = place(),
+                            answerLanguageName = answerLanguage(),
+                            profile = settings.profile.value,
+                            live = true,
+                            earlier = history,
+                        )
+                    },
+                    input = input,
+                    followUp = settings.followUp::value,
+                    lookUp = { question -> (lookUp.reply(listOf(Turn.user(question))) as? Reply.Done)?.text },
+                    blocked = ::limitMessage,
+                    onUsage = usage::add,
+                )
+            }
+        }
         // Each step of the conversation, for logcat; never the words.
         scope.launch {
             engine.state.map { "${it.phase}${if (it.followUp) " (follow-up)" else ""} ${it.message ?: ""}" }
@@ -127,11 +165,23 @@ object AppGraph {
         }
     }
 
+    /**
+     * Starts a conversation on [input]: in ChatGPT's voice mode when it's chosen and can run (a key,
+     * money left this month), else by listening and reading answers aloud, which also explains
+     * what's missing.
+     */
+    fun talk(input: AudioInput) {
+        val live = settings.provider.value == Provider.CHATGPT && settings.liveVoice.value && limitMessage() == null
+        val conversation = if (live) liveConversation(input) else null
+        if (conversation != null) engine.startLive(conversation) else engine.start(listener(input))
+    }
+
     /** Listens on [input] in the chosen speech language. */
     fun listener(input: AudioInput, onDevice: () -> Boolean = { true }) =
         SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value)
 
     private const val TAG = "Talk2AI"
+    private const val LIVE_PING_S = 20L
 
     /** Exception types and messages down the cause chain. SDK errors carry no request content. */
     private fun causes(e: Throwable): String =

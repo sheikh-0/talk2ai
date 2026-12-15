@@ -11,8 +11,15 @@ data class Turn(val role: Role, val text: String) {
 }
 
 /** Tokens and web searches one reply used, priced at [model]'s list prices. */
-data class TokenUsage(val inputTokens: Long, val outputTokens: Long, val model: AiModel, val searches: Int = 0) {
-    val costUsd: Double get() = model.costUsd(inputTokens, outputTokens, searches)
+data class TokenUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val model: AiModel,
+    val searches: Int = 0,
+    /** The exact cost when the model prices token kinds differently (voice mode: audio, text, cached). */
+    val pricedUsd: Double? = null,
+) {
+    val costUsd: Double get() = pricedUsd ?: model.costUsd(inputTokens, outputTokens, searches)
 }
 
 sealed interface Reply {

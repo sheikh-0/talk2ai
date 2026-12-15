@@ -81,7 +81,7 @@ class TalkScreen(carContext: CarContext, private val engine: TalkEngine) : Scree
         }
     }
 
-    private fun startTalking() = engine.start(AppGraph.listener(CarMicInput(carContext)))
+    private fun startTalking() = AppGraph.talk(CarMicInput(carContext))
 
     private fun icon(res: Int) = CarIcon.Builder(IconCompat.createWithResource(carContext, res)).build()
 }

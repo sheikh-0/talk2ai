@@ -100,6 +100,29 @@ class TalkSettings(context: Context) {
         prefs.edit { if (language == null) remove(KEY_ANSWER_LANGUAGE) else putString(KEY_ANSWER_LANGUAGE, language.tag) }
     }
 
+    private val _liveVoice = MutableStateFlow(prefs.getBoolean(KEY_LIVE_VOICE, true))
+
+    /** ChatGPT answers speech to speech (its own voice, OpenAI Realtime) instead of read-aloud text. */
+    val liveVoice: StateFlow<Boolean> = _liveVoice.asStateFlow()
+
+    fun setLiveVoice(enabled: Boolean) {
+        _liveVoice.value = enabled
+        prefs.edit { putBoolean(KEY_LIVE_VOICE, enabled) }
+    }
+
+    private val _liveModel = MutableStateFlow(
+        AiModel.byId(prefs.getString(KEY_LIVE_MODEL, null))?.takeIf { it.live } ?: AiModel.GPT_REALTIME,
+    )
+
+    /** The speech-to-speech model for ChatGPT's voice mode. */
+    val liveModel: StateFlow<AiModel> = _liveModel.asStateFlow()
+
+    fun setLiveModel(model: AiModel) {
+        if (!model.live) return
+        _liveModel.value = model
+        prefs.edit { putString(KEY_LIVE_MODEL, model.id) }
+    }
+
     private val _endWord = MutableStateFlow(prefs.getBoolean(KEY_END_WORD, true))
 
     /** Saying "over" ends the turn at once instead of after a pause. */
@@ -161,6 +184,8 @@ class TalkSettings(context: Context) {
         private const val KEY_SHARE_LOCATION = "share_location"
         private const val KEY_ANSWER_LANGUAGE = "answer_language"
         private const val KEY_END_WORD = "end_word"
+        private const val KEY_LIVE_VOICE = "live_voice"
+        private const val KEY_LIVE_MODEL = "live_model"
         private const val KEY_PROFILE = "profile"
         const val PROFILE_MAX_CHARS = 4_000
         private const val HINT_CHARS = 4

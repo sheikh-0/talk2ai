@@ -14,7 +14,15 @@ own, collects no analytics, and keeps no record of your conversations.
 phone's) and passes the audio to Android's speech recognizer to turn it into text. When the phone
 supports on-device recognition, that happens on the phone. If it doesn't, Android's default speech
 recognition service is used, which may send the audio to its provider (usually Google) under that
-provider's privacy policy. The app itself does not save or upload any audio.
+provider's privacy policy. The app itself does not save any audio.
+
+**ChatGPT voice mode.** If you choose ChatGPT with "Voice mode" on, the app streams the microphone
+audio itself (not just text) to OpenAI's Realtime API while a conversation is running, and OpenAI
+answers with spoken audio, which the app plays and does not keep. OpenAI also returns a text
+transcript of both sides, shown on the screen. The microphone is paused while the answer is spoken.
+This audio is handled under OpenAI's API terms, like the text you send to ChatGPT. To look things up
+on the web, the voice model can pass a question to ChatGPT's text model, which searches as described
+under "Web search".
 
 **What you say, as text, and the answers.** The recognized text of your question goes, together with
 the earlier turns of the same conversation, to the AI provider you picked in the app. The answer

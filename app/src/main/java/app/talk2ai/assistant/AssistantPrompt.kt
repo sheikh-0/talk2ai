@@ -21,16 +21,18 @@ object AssistantPrompt {
         /** What the user wrote about themselves on the phone; blank: nothing. */
         profile: String = "",
         endWord: Boolean = false,
+        /** Speech to speech: the model hears the user and answers in its own voice. */
+        live: Boolean = false,
+        /** Live only: what was said earlier in this drive. */
+        earlier: List<Turn> = emptyList(),
     ): String = """
-        You are a voice assistant that the user talks to while driving. Your replies are read aloud
-        through the car's speakers by text-to-speech, and the user's words reach you through speech
-        recognition.
+        ${if (live) LIVE_INTRO else TEXT_INTRO}
 
         Keep replies short and conversational: usually one to three sentences. Give more detail only
         when the user asks for it. Write plain spoken language: no markdown, lists, headings, emoji,
         URLs or code, and spell out symbols and abbreviations the way they are said aloud.
 
-        The user's speech recognition language is $languageName; ${answerLanguageName?.let {
+        ${if (live) "The user mostly speaks $languageName;" else "The user's speech recognition language is $languageName;"} ${answerLanguageName?.let {
             "always reply in $it, whatever language the user speaks, because the answer is read aloud by a $it voice."
         } ?: "reply in the language the user speaks."}
         Recognition can mishear words: if a request is unclear, go with the most sensible reading, or
@@ -45,7 +47,8 @@ object AssistantPrompt {
 
         $ACTIONS
 
-        ${if (webSearch) SEARCH else NO_SEARCH}
+        ${if (live) LIVE_SEARCH else if (webSearch) SEARCH else NO_SEARCH}
+        ${if (live && earlier.isNotEmpty()) earlierText(earlier) else ""}
 
         Today is ${today.format(DATE)}.
     """.trimIndent()
@@ -59,6 +62,25 @@ object AssistantPrompt {
         val firstUser = recent.indexOfFirst { it.role == Turn.Role.USER }
         return if (firstUser < 0) emptyList() else recent.drop(firstUser)
     }
+
+    private const val TEXT_INTRO = "You are a voice assistant that the user talks to while driving. Your replies " +
+        "are read aloud through the car's speakers by text-to-speech, and the user's words reach you through " +
+        "speech recognition."
+    private const val LIVE_INTRO = "You are a voice assistant that the user talks to while driving. You hear the " +
+        "user directly and answer in your own voice through the car's speakers. Speak naturally, warmly and " +
+        "briskly, like a good co-driver."
+    private const val LIVE_SEARCH = "To find current or local information (weather, traffic, news, opening hours, " +
+        "prices, or a business's address), call look_up with a complete question and answer from its result; " +
+        "answer directly otherwise. Don't read out sources or links."
+
+    /** The last turns before voice mode started, so it can carry on. */
+    private fun earlierText(turns: List<Turn>): String = turns.takeLast(EARLIER_TURNS).joinToString(
+        separator = "\n",
+        prefix = "Earlier in this drive:\n<earlier>\n",
+        postfix = "\n</earlier>",
+    ) { "${if (it.role == Turn.Role.USER) "User" else "You"}: ${it.text}" }
+
+    private const val EARLIER_TURNS = 10
 
     private const val SEARCH = "You can search the web. Do it when a question needs current or local " +
         "information, such as weather, traffic, news, opening hours, prices or sports results, and answer " +
