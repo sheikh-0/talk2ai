@@ -17,7 +17,7 @@ class TracingAssistant(private val delegate: Assistant) : Assistant {
                 TAG,
                 "reply(${history.size} turns): ${reply.usage?.model?.id} ${reply.usage?.inputTokens} in / " +
                     "${reply.usage?.outputTokens} out, ${reply.usage?.searches} searches, ${reply.text.length} chars, " +
-                    "actions ${reply.actions.map { it.javaClass.simpleName }} in $ms ms",
+                    "actions ${reply.actions.map { it.toolName }} in $ms ms",
             )
             is Reply.Failed -> Log.d(TAG, "reply(${history.size} turns) failed in $ms ms: ${reply.message}")
         }

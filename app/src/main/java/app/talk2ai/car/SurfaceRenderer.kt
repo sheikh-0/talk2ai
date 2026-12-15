@@ -19,7 +19,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.talk2ai.assistant.Provider
 import app.talk2ai.talk.TalkEngine
 import app.talk2ai.talk.TalkState
-import app.talk2ai.wake.DriveService
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -61,6 +60,7 @@ class SurfaceRenderer(
     private var stableArea: Rect? = null
     private var state = TalkState()
     private var shown = Provider.DEFAULT
+    private var status = CarStatus.current()
 
     init {
         lifecycle.addObserver(this)
@@ -76,7 +76,12 @@ class SurfaceRenderer(
                         requestDraw()
                     }
                 }
-                launch { DriveService.active.collect { requestDraw() } }
+                launch {
+                    CarStatus.observe().collect { updated ->
+                        synchronized(lock) { status = updated }
+                        requestDraw()
+                    }
+                }
                 provider.collect { newProvider ->
                     synchronized(lock) { shown = newProvider }
                     requestDraw()
@@ -157,7 +162,7 @@ class SurfaceRenderer(
             // replaced the surface meanwhile. lockCanvas() draws and posts under our lock.
             val canvas = target.lockCanvas(null)
             try {
-                renderer.draw(canvas, bounds, state, dpi, shown, SystemClock.uptimeMillis(), DriveService.active.value)
+                renderer.draw(canvas, bounds, state, dpi, shown, SystemClock.uptimeMillis(), status)
             } finally {
                 target.unlockCanvasAndPost(canvas)
             }

@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.talk.Heard
 import app.talk2ai.talk.Listener
 import kotlinx.coroutines.CompletableDeferred
@@ -37,6 +38,7 @@ class SpeechListener(
     private val context: Context,
     private val input: AudioInput,
     private val language: () -> Locale,
+    private val packs: SpeechPacks,
     /**
      * Google's on-device recognizer, when the phone has one. It also works while the app isn't
      * on screen (in the car); the default online recognizer refuses then (error 9).
@@ -48,12 +50,22 @@ class SpeechListener(
 ) : Listener {
 
     override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard {
-        val other = secondLanguage()?.takeIf { it.language != language().language }
-        val mixed = other != null && android.os.Build.VERSION.SDK_INT >= 34
-        val heard = recognize(followUp, onPartial, if (mixed) other else null)
-        if (mixed && (heard == LANGUAGE_MISSING || heard == UNSUPPORTED)) {
-            return recognize(followUp, onPartial, null)
+        val primary = SpeechLanguage.forLocale(language())
+        if (packs.status.value[primary]?.stage == SpeechPack.Stage.DOWNLOADING) return LANGUAGE_MISSING
+        val other = secondLanguage()?.takeIf {
+            android.os.Build.VERSION.SDK_INT >= 34 && it.language != primary.locale.language
         }
+        var heard = recognize(followUp, onPartial, other)
+        if (other != null && (heard == LANGUAGE_MISSING || heard == UNSUPPORTED)) {
+            // A mixed request doesn't tell us which pack failed. Try the primary alone first.
+            val missing = heard == LANGUAGE_MISSING
+            if (missing && packs.status.value[primary]?.stage == SpeechPack.Stage.DOWNLOADING) return heard
+            heard = recognize(followUp, onPartial, null)
+            if (missing && heard !is Heard.Failed) {
+                withContext(Dispatchers.Main) { packs.request(SpeechLanguage.forLocale(other)) }
+            }
+        }
+        if (heard == LANGUAGE_MISSING) withContext(Dispatchers.Main) { packs.request(primary) }
         return heard
     }
 
@@ -84,15 +96,14 @@ class SpeechListener(
             }
             val heard = withTimeoutOrNull(OVERALL_TIMEOUT_MS) { result.await() }
             pump.cancel()
-            if (heard == LANGUAGE_MISSING) {
-                // Start fetching the language pack so the next try works.
-                withContext(Dispatchers.Main) { recognizer.triggerModelDownload(intent) }
-            }
             heard ?: Heard.Failed("Speech recognition didn't respond")
         } finally {
             withContext(NonCancellable) {
                 closeQuietly(stream)
-                withContext(Dispatchers.Main) { recognizer?.destroy() }
+                withContext(Dispatchers.Main) {
+                    callbacks.dispose()
+                    recognizer?.destroy()
+                }
                 closeQuietly(writeSide)
                 closeQuietly(readSide)
             }
@@ -173,10 +184,17 @@ class SpeechListener(
         private var lastPartial: String? = null
         private val main = Handler(Looper.getMainLooper())
 
-        /**
-         * The recognizer has text and the speaker paused: finish unless they go on within
-         * [PAUSE_DONE_MS]. Doesn't depend on the endpointer, which can miss quiet speech.
-         */
+        private val pause = SpeechPause()
+        private fun schedule(delay: Long) {
+            main.removeCallbacks(pauseDone)
+            main.postDelayed(pauseDone, delay)
+        }
+
+        fun dispose() {
+            main.removeCallbacks(pauseDone)
+            main.removeCallbacks(overDone)
+        }
+
         private val pauseDone = Runnable {
             Log.d(TAG, "Pause after ${segments.size} segments: done")
             finish(null)
@@ -205,13 +223,11 @@ class SpeechListener(
         override fun onSegmentResults(segmentResults: Bundle) {
             val text = firstText(segmentResults)
             Log.d(TAG, "Segment: ${text?.length ?: 0} chars")
-            text?.takeIf(String::isNotBlank)?.let(segments::add)
+            if (result.isCompleted || text == null) return
+            schedule(pause.segment(text) ?: return)
+            segments.add(text)
             lastPartial = null
-            if (segments.isNotEmpty()) {
-                main.removeCallbacks(pauseDone)
-                main.postDelayed(pauseDone, PAUSE_DONE_MS)
-                checkEndWord(segments.joinToString(" "))
-            }
+            checkEndWord(segments.joinToString(" "))
         }
 
         override fun onEndOfSegmentedSession() {
@@ -221,7 +237,8 @@ class SpeechListener(
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = firstText(partialResults)?.takeIf(String::isNotBlank) ?: return
-            main.removeCallbacks(pauseDone) // still talking
+            if (result.isCompleted) return
+            schedule(pause.partial(text) ?: return)
             lastPartial = text
             val sofar = mergeSpeech(segments, text)
             onPartial(sofar)
@@ -230,16 +247,14 @@ class SpeechListener(
 
         /** The final text, else what was recognized along the way: the final result can come back empty. */
         private fun finish(text: String?) {
-            main.removeCallbacks(pauseDone)
-            main.removeCallbacks(overDone)
+            dispose()
             val heard = text?.takeIf(String::isNotBlank)
                 ?: mergeSpeech(segments, lastPartial).takeIf(String::isNotBlank)
             result.complete(if (heard == null) Heard.Silence else Heard.Speech(heard))
         }
 
         override fun onError(error: Int) {
-            main.removeCallbacks(pauseDone)
-            main.removeCallbacks(overDone)
+            dispose()
             Log.d(TAG, "Recognizer error $error")
             result.complete(heardFor(error))
         }
@@ -248,7 +263,7 @@ class SpeechListener(
             Log.d(TAG, "Recognizer ready")
         }
         override fun onBeginningOfSpeech() {
-            main.removeCallbacks(pauseDone)
+            if (!result.isCompleted) pause.beginning()?.let(::schedule)
             Log.d(TAG, "Recognizer heard speech")
         }
         override fun onEndOfSpeech() {
@@ -268,10 +283,9 @@ class SpeechListener(
         private const val FIRST_TIMEOUT_MS = 8_000L
         private const val FOLLOW_UP_TIMEOUT_MS = 7_000L
         private const val OVERALL_TIMEOUT_MS = 60_000L
-        private const val PAUSE_DONE_MS = 1_500L
         private const val END_WORD_GRACE_MS = 400L
         private val UNSUPPORTED = Heard.Failed("Speech recognition doesn't support this language")
-        private val LANGUAGE_MISSING = Heard.Failed("Downloading speech recognition for this language. Try again in a minute")
+        internal val LANGUAGE_MISSING = Heard.Failed("Speech pack unavailable. Check the download on your phone when parked.")
 
         /** What a recognizer error means for the conversation. */
         internal fun heardFor(error: Int): Heard = when (error) {

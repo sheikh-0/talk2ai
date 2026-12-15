@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +43,8 @@ import app.talk2ai.R
 import app.talk2ai.assistant.Turn
 import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.talk.TalkState
+import app.talk2ai.voice.SpeechPack
+import app.talk2ai.voice.SpeechListener
 
 @Composable
 fun MainScreen(ui: PhoneUi, actions: PhoneActions) {
@@ -103,7 +106,22 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
         HorizontalDivider()
         talk.transcript.takeLast(VISIBLE_TURNS).forEach { Bubble(it) }
         talk.partial?.takeIf { talk.phase == TalkState.Phase.LISTENING }?.let { Bubble(Turn.user(it), pending = true) }
-        talk.message?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
+        if (talk.message != SpeechListener.LANGUAGE_MISSING.message || ui.packs.none { it.language == ui.language }) {
+            talk.message?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
+        }
+        ui.packs.forEach { pack ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Caption(pack.label) }
+                if (pack.retryable) TextButton(onClick = { actions.onPrepareSpeech(pack.language) }) {
+                    Text(if (pack.stage == SpeechPack.Stage.FAILED) "Retry" else "Check")
+                }
+            }
+            if (pack.percent != null) {
+                LinearProgressIndicator(progress = { pack.percent / 100f }, modifier = Modifier.fillMaxWidth())
+            } else if (pack.stage == SpeechPack.Stage.REQUESTING) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilledIconButton(
                 onClick = if (talk.active) actions.onStop else actions.onTalk,
@@ -170,6 +188,16 @@ private fun VoiceCard(ui: PhoneUi, actions: PhoneActions) {
             label = { it?.label ?: "Off" },
             onSelect = actions.onSecondLanguage,
         )
+        listOfNotNull(ui.language, ui.secondLanguage).distinct().forEach { language ->
+            val pack = ui.packs.find { it.language == language }
+            if (pack == null || pack.retryable) {
+                TextButton(onClick = { actions.onPrepareSpeech(language) }) {
+                    Text("Prepare ${language.label} speech")
+                }
+            } else {
+                Caption(pack.label)
+            }
+        }
         HorizontalDivider()
         LanguagePicker(
             title = "Answers in",

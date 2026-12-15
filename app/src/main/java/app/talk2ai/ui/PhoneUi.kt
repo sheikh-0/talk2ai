@@ -6,6 +6,7 @@ import app.talk2ai.assistant.Provider
 import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.settings.GeminiVoice
 import app.talk2ai.talk.TalkState
+import app.talk2ai.voice.SpeechPack
 
 /** Everything the phone screen shows. */
 data class PhoneUi(
@@ -41,6 +42,7 @@ data class PhoneUi(
     val conversationProvider: Provider = provider,
     val driveError: String? = null,
     val secondLanguage: SpeechLanguage? = null,
+    val packs: List<SpeechPack> = emptyList(),
 ) {
     val model: AiModel get() = models.getValue(provider)
     val keyHint: String? get() = keyHints[provider]
@@ -74,6 +76,7 @@ class PhoneActions(
     val onNamedWake: (Boolean) -> Unit = {},
     val onAutoDrive: (Boolean) -> Unit = {},
     val onDrive: (Boolean) -> Unit = {},
+    val onPrepareSpeech: (SpeechLanguage) -> Unit = {},
     val onSecondLanguage: (SpeechLanguage?) -> Unit = {},
     val onForget: (String) -> Unit = {},
     val onSaveProfile: (String) -> Unit = {},

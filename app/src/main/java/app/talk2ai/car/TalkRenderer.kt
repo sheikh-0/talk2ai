@@ -26,7 +26,7 @@ class TalkRenderer {
     var orbArea: RectF? = null
         private set
 
-    fun draw(canvas: Canvas, bounds: Rect, state: TalkState, dpi: Int, provider: Provider, timeMs: Long, drive: Boolean = false) {
+    internal fun draw(canvas: Canvas, bounds: Rect, state: TalkState, dpi: Int, provider: Provider, timeMs: Long, car: CarStatus = CarStatus()) {
         canvas.drawColor(0xFF080D14.toInt())
         if (bounds.isEmpty) return
         val w = bounds.width().toFloat()
@@ -40,7 +40,7 @@ class TalkRenderer {
             else RectF(bounds.left.toFloat(), bounds.top.toFloat(), left, bounds.bottom.toFloat())
         orbArea = area
         val color = mark.accent(provider)
-        val key = Key(copy(state, provider, drive), width, height, dpi, color)
+        val key = Key(copy(state, provider, car), width, height, dpi, color)
         if (last != key) {
             lines = layout(key)
             last = key
@@ -58,18 +58,22 @@ class TalkRenderer {
         }
     }
 
-    private fun copy(state: TalkState, provider: Provider, drive: Boolean): Copy {
+    private fun copy(state: TalkState, provider: Provider, car: CarStatus): Copy {
         val prompt = state.transcript.lastOrNull { it.role == Turn.Role.USER }?.text
         val reply = state.transcript.lastOrNull()?.takeIf { it.role == Turn.Role.ASSISTANT }?.text
         val status = when (state.phase) {
-            Phase.IDLE -> if (drive) "Drive mode" else "Ready"
+            Phase.IDLE -> car.wakeLabel
             Phase.CONNECTING -> "Connecting"
             Phase.LISTENING -> "Listening"
             Phase.THINKING -> "Thinking"
             Phase.SPEAKING -> "Speaking"
         }
         val label = provider.label + "   ·   " + status
-        state.message?.let { return Copy(provider.label, it, "Tap to try again", true) }
+        car.download(state)?.let {
+            val ready = it.stage == app.talk2ai.voice.SpeechPack.Stage.READY
+            return Copy(label, it.label, if (ready) "Tap to try again" else "Check your phone when parked", !ready)
+        }
+        state.message?.let { return Copy(label, it, "Tap to try again", true) }
         return when (state.phase) {
             Phase.CONNECTING -> Copy(label, "One moment…", null, false)
             Phase.LISTENING -> Copy(label, state.partial ?: if (state.followUp) "Anything else?" else "Go ahead…", null, false)
@@ -77,8 +81,8 @@ class TalkRenderer {
             Phase.IDLE, Phase.SPEAKING -> when {
                 reply != null -> Copy(label, reply, prompt, false)
                 state.active -> Copy(label, "Speaking…", null, false)
-                drive -> Copy(label, "Say “Hey Jarvis”", "Or tap the circle to talk", false)
-                else -> Copy(label, "Tap to talk", "Ask for directions, music or a quick answer.", false)
+                car.drive -> Copy(label, "Wait for the tone", "Or tap the circle to talk", false)
+                else -> Copy(label, "Tap to talk", "Enable Drive mode on your phone when parked.", false)
             }
         }
     }

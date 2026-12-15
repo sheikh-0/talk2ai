@@ -178,8 +178,9 @@ class TalkEngine(
                     if (others.size > 1) return failed("Please ask for one action at a time")
                     val route = others.singleOrNull() as? AssistantAction.Navigate
                     val exchange = listOf(Turn.user(text), Turn.assistant(reply.text))
-                    if (route != null && actions.confirmation(route.destination) != null) {
-                        val problem = navigate(route, listener)
+                    val question = route?.let { actions.confirmation(it.destination) }
+                    if (route != null && question != null) {
+                        val problem = navigate(route, listener, question)
                         if (problem == null) history += exchange
                         return problem
                     }
@@ -198,14 +199,18 @@ class TalkEngine(
     }
 
     /** Always release a live socket and its mic before local voice approval. */
-    private suspend fun navigate(route: AssistantAction.Navigate, listener: Listener?): String? {
-        val question = actions.confirmation(route.destination)
+    private suspend fun navigate(
+        route: AssistantAction.Navigate,
+        listener: Listener?,
+        question: String? = actions.confirmation(route.destination),
+    ): String? {
         if (question != null) {
             if (listener == null) return failed("I couldn't confirm the destination")
             _state.value = TalkState(TalkState.Phase.SPEAKING, listOf(Turn.assistant(question)))
             if (!voice.readBack(question)) return failed("Couldn’t read the address. Navigation cancelled.")
             _state.update { it.copy(phase = TalkState.Phase.LISTENING) }
             val response = listener.listen(true) { part -> _state.update { it.copy(partial = part) } }
+            if (response is Heard.Failed) return failed(response.message)
             if (response !is Heard.Speech || !RouteCheck.accepted(response.text)) {
                 return failed("Navigation cancelled")
             }

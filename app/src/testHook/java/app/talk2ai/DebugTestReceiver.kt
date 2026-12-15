@@ -39,7 +39,7 @@ class DebugTestReceiver : BroadcastReceiver() {
                     for (api in listOf(1, 4, 7)) for (provider in Provider.entries) {
                         for (phase in app.talk2ai.talk.TalkState.Phase.entries) {
                             val state = app.talk2ai.talk.TalkState(phase, partial = "private")
-                            val pane = layout.build(api, state, provider, true).pane
+                            val pane = layout.build(api, state, provider, app.talk2ai.car.CarStatus(true)).pane
                             check(pane.rows.single().texts.single().toString().contains(provider.label))
                             check((pane.image ?: pane.rows.single().image) != null)
                             check(pane.actions.single().title.toString() == if (state.active) "Stop" else "Talk")

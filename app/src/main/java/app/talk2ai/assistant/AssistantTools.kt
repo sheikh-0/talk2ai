@@ -28,6 +28,16 @@ sealed interface AssistantAction {
     data class Remember(val key: String, val value: String) : AssistantAction
     data class Forget(val key: String) : AssistantAction
 
+    /** Stable across R8 builds, without exposing tool arguments. */
+    val toolName: String get() = when (this) {
+        is Navigate -> AssistantTools.NAVIGATE
+        is PlayMusic -> AssistantTools.PLAY_MUSIC
+        is SetLanguage -> AssistantTools.SET_LANGUAGE
+        is SetAnswerLanguage -> AssistantTools.SET_ANSWER_LANGUAGE
+        is Remember -> AssistantTools.REMEMBER
+        is Forget -> AssistantTools.FORGET
+    }
+
     /** A change of settings, which takes effect before the reply is spoken. */
     val isSetting: Boolean get() = this is SetLanguage || this is SetAnswerLanguage || this is Remember || this is Forget
 }

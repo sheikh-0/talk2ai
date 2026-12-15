@@ -1,6 +1,8 @@
 package app.talk2ai.car
 
 import android.content.Intent
+import android.util.Log
+import app.talk2ai.wake.DriveService
 import androidx.car.app.CarAppService
 import androidx.car.app.Screen
 import androidx.car.app.Session
@@ -25,6 +27,7 @@ class TalkSession : Session() {
         // Lets the assistant's actions reach the car screen (navigation) while this session lives.
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
+                Log.d("Talk2AI", "Car connected, drive=${DriveService.active.value}, named=${AppGraph.settings.namedWake.value}")
                 AppGraph.car = carContext
             }
 

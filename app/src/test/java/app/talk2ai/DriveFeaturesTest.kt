@@ -4,6 +4,7 @@ package app.talk2ai
 import app.talk2ai.assistant.*
 import app.talk2ai.assistant.http.OpenAiProtocol
 import app.talk2ai.live.*
+import app.talk2ai.car.CarStatus
 import app.talk2ai.settings.Memory
 import app.talk2ai.settings.SpeechLanguage
 import app.talk2ai.talk.*
@@ -22,10 +23,20 @@ class DriveFeaturesTest {
 
     @Test fun paneHidesSpeechAndErrors() {
         val session = TalkState(TalkState.Phase.LISTENING, listOf(Turn.user(address)), partial = address)
-        assertEquals("Listening…", app.talk2ai.car.paneStatus(session, true))
-        assertEquals("Stopped · Back for details", app.talk2ai.car.paneStatus(TalkState(message = address), false))
-        assertEquals("Say “Hey Jarvis”", app.talk2ai.car.paneStatus(TalkState(), true))
-        assertEquals("Ready", app.talk2ai.car.paneStatus(TalkState(), false))
+        assertEquals("Listening…", app.talk2ai.car.paneStatus(session, CarStatus(true)))
+        assertEquals("Stopped · Wake off", app.talk2ai.car.paneStatus(TalkState(message = address), CarStatus()))
+        assertEquals("Say “Hey Jarvis”", app.talk2ai.car.paneStatus(TalkState(), CarStatus(true)))
+        assertEquals("Wake off", app.talk2ai.car.paneStatus(TalkState(), CarStatus()))
+        assertTrue(app.talk2ai.car.paneStatus(TalkState(), CarStatus(true, true)).contains("Yo"))
+    }
+
+    @Test fun paneCanShowRealSpeechProgressWithoutShowingTheAddress() {
+        val pack = app.talk2ai.voice.SpeechPack(SpeechLanguage.RUSSIAN,
+            app.talk2ai.voice.SpeechPack.Stage.DOWNLOADING, 42)
+        val state = TalkState(transcript = listOf(Turn.user(address)),
+            message = app.talk2ai.voice.SpeechListener.LANGUAGE_MISSING.message)
+        assertEquals("Russian speech · Downloading 42%", app.talk2ai.car.paneStatus(state, CarStatus(pack = pack)))
+        assertEquals("Wake off", app.talk2ai.car.paneStatus(state.copy(message = null), CarStatus(pack = pack)))
     }
 
     @Test fun optionalProviderNames() {
@@ -130,6 +141,28 @@ class DriveFeaturesTest {
         assertTrue(spoken.first().contains(address))
         assertTrue(RouteCheck.accepted("כן"))
         assertFalse(RouteCheck.accepted("yes but wait"))
+    }
+
+    @Test fun failedConfirmationReportsRecognitionFailureWithoutHandingOff() = runTest {
+        val engine = engine()
+        engine.start(object : Listener {
+            override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard =
+                if (followUp) Heard.Failed("Missing speech pack") else Heard.Speech("Drive to $address")
+        })
+        advanceUntilIdle()
+        assertTrue(acted.isEmpty())
+        assertEquals("Missing speech pack", engine.state.value.message)
+        assertEquals("Missing speech pack", spoken.last())
+    }
+
+    @Test fun carHandoffUsesPlusSeparatedWordsAndPreservesUnicodeAndLiteralPlus() {
+        val destination = "Улица $address + 2 & 3 #4"
+        val uri = app.talk2ai.actions.carDestination(destination)
+        assertTrue(uri.startsWith("geo:0,0?q="))
+        assertTrue(uri.contains("+%2B+2+%26+3+%234"))
+        assertFalse(uri.contains("%20"))
+        assertEquals(destination, java.net.URLDecoder.decode(uri.substringAfter("?q="), "UTF-8"))
+        assertEquals("navigate", route.toolName)
     }
 
     @Test fun focusDenialStopsBothCarPaths() = runTest {

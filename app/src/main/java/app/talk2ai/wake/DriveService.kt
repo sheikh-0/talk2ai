@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.PowerManager
+import android.util.Log
 import app.talk2ai.AppGraph
 import app.talk2ai.R
 import app.talk2ai.ui.MainActivity
@@ -58,7 +59,10 @@ class DriveService : Service() {
             .apply { acquire(MAX_DRIVE_MS) }
         scope.launch {
             try {
-                withTimeoutOrNull(MAX_DRIVE_MS) { drive() }
+                if (withTimeoutOrNull(MAX_DRIVE_MS) { drive() } == null) {
+                    Log.d(TAG, "Drive mode expired after 8 hours")
+                    error.value = "Drive mode ended after 8 hours. Turn it on again before your next trip."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -75,6 +79,7 @@ class DriveService : Service() {
     private suspend fun drive() = withContext(Dispatchers.IO) {
         val phone = PhoneMicInput(applicationContext)
         KeywordDetector(applicationContext).use { detector ->
+            Log.d(TAG, "Wake detector ready, named=${AppGraph.settings.namedWake.value}")
             val pcm = ByteArray(640)
             while (isActive) {
                 withContext(Dispatchers.Main) { AppGraph.engine.awaitIdle() }
@@ -93,6 +98,7 @@ class DriveService : Service() {
                     }
                 }
                 withContext(Dispatchers.Main) {
+                    if (phrase != null) Log.d(TAG, "Wake phrase accepted, named=${phrase.provider != null}")
                     AppGraph.startTurn(request ?: phone, wake = request == null, override = phrase?.provider)
                     AppGraph.engine.awaitIdle()
                 }
@@ -105,6 +111,7 @@ class DriveService : Service() {
         if (instance === this) {
             instance = null
             AppGraph.settings.pauseAutoDrive()
+            Log.d(TAG, "Drive mode stopped")
             enabled.value = false
             scope.cancel()
             AppGraph.engine.stop()
@@ -115,6 +122,7 @@ class DriveService : Service() {
     }
 
     companion object {
+        private const val TAG = "Talk2AI"
         private const val CHANNEL = "drive"
         private const val STOP = "app.talk2ai.stopDrive"
         private const val MAX_DRIVE_MS = 8 * 60 * 60 * 1000L

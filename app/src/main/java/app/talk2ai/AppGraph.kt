@@ -38,6 +38,7 @@ import app.talk2ai.voice.AudioFocus
 import app.talk2ai.voice.AudioInput
 import app.talk2ai.voice.Speaker
 import app.talk2ai.voice.SpeechListener
+import app.talk2ai.voice.SpeechPacks
 import android.util.Log
 import app.talk2ai.wake.DriveService
 import app.talk2ai.voice.CarMicInput
@@ -58,6 +59,7 @@ object AppGraph {
     private val selected = MutableStateFlow(Provider.DEFAULT)
     val conversationProvider = selected.asStateFlow()
     fun resetProvider() { selected.value = settings.provider.value }
+    val speechPacks by lazy { SpeechPacks(app) }
     lateinit var settings: TalkSettings
         private set
     lateinit var usage: ApiUsageStore
@@ -147,6 +149,7 @@ object AppGraph {
             followUp = settings.followUp::value,
             actions = PhoneActionRunner(
                 settings = settings,
+                prepareSpeech = speechPacks::request,
                 navigator = Navigator(app) { car },
                 music = MusicPlayer(app, ComponentName(app, SlackReplyListener::class.java)),
                 search = YouTubeMusicSearch(api),
@@ -238,7 +241,7 @@ object AppGraph {
 
     /** Listens on [input] in the chosen speech language. */
     fun listener(input: AudioInput, onDevice: () -> Boolean = { true }) =
-        SpeechListener(app, input, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value,
+        SpeechListener(app, input, packs = speechPacks, language = { settings.language.value.locale }, onDevice = onDevice, endWord = settings.endWord::value,
             secondLanguage = { settings.secondLanguage.value?.locale })
 
     private const val TAG = "Talk2AI"

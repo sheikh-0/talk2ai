@@ -121,7 +121,11 @@ class MainActivity : ComponentActivity() {
             onWebSearch = settings::setWebSearch,
             onSelectLimit = settings::setMonthlyLimit,
             onResetUsage = usage::reset,
-            onSelectLanguage = settings::setLanguage,
+            onSelectLanguage = {
+                settings.setLanguage(it)
+                AppGraph.speechPacks.request(it)
+            },
+            onPrepareSpeech = AppGraph.speechPacks::request,
             onFollowUp = settings::setFollowUp,
             onVoiceSettings = ::openVoiceSettings,
             onAllowSlackReplies = ::openNotificationAccess,
@@ -151,7 +155,10 @@ class MainActivity : ComponentActivity() {
                     PackageManager.PERMISSION_GRANTED) startDrive()
                 else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             },
-            onSecondLanguage = settings::setSecondLanguage,
+            onSecondLanguage = {
+                settings.setSecondLanguage(it)
+                it?.let(AppGraph.speechPacks::request)
+            },
             onForget = { engine.newConversation(); settings.saveFact(it, null) },
             onSaveProfile = { engine.newConversation(); settings.setProfile(it) },
             onAllowLocation = {
@@ -194,6 +201,7 @@ class MainActivity : ComponentActivity() {
             val error by DriveService.error.collectAsStateWithLifecycle()
             val facts by settings.facts.collectAsStateWithLifecycle()
             val second by settings.secondLanguage.collectAsStateWithLifecycle()
+            val packs by AppGraph.speechPacks.status.collectAsStateWithLifecycle()
             val ui = PhoneUi(
                 talk, mic, provider, hints, models, webSearch, limit, spent, usage.month(), language, followUp, slackReplies,
                 shareLocation, location, answerLanguage, endWord, liveVoice = liveVoice, liveModel = liveModel, profile = profile,
@@ -201,6 +209,7 @@ class MainActivity : ComponentActivity() {
                 namedWake = namedWake, conversationProvider = conversationProvider,
                 autoDrive = autoDrive, autoDriveStatus = autoDriveStatus,
                 facts = facts, drive = drive, driveError = error, secondLanguage = second,
+                packs = listOfNotNull(language, second).distinct().mapNotNull { packs[it] },
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }

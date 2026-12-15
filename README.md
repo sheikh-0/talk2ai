@@ -2,7 +2,7 @@
 
 Talk to Claude, ChatGPT or Gemini while driving. Open Talk2AI on the Android Auto screen, tap the mic, ask anything, and hear the answer through the car speakers. With **Keep the conversation going** on, it listens again for a few seconds after each answer, so you can follow up without touching the screen.
 
-## Gemini 4 Live in 0.9
+## Gemini 4 Live
 
 Select **Assistant → Gemini**, save a [Google AI Studio API key](https://aistudio.google.com/app/apikey) and leave **Gemini 4 Live** on. A key saved for Gemini in 0.8 still works if its project permits Live sessions. **Test Gemini Live** sends one fixed text request and checks that audio comes back. It uses no microphone, profile or location and plays no sound. For full conversations, tap Talk or say “Yo Gemini” in Drive mode with provider selection enabled.
 
@@ -28,6 +28,8 @@ The wake model is [Vosk small US English 0.15](https://alphacephei.com/vosk/mode
 
 Tap the split-pane icon on the car screen for a standard Android Auto pane with a static provider logo, status and Talk/Stop button. No conversation text is sent to the pane. Back restores the animated transcript while the conversation continues. The host controls the pane layout and image size. Both screens belong to the same NAVIGATION app.
 
+To check Waze alongside the pane, start a route in Waze while parked. Open Talk2AI, tap the divided rectangle, then return to the [Android Auto dashboard](https://support.google.com/androidauto/answer/6348063?hl=en) and check whether both the Waze map and Talk button are visible. Ask a short question in the pane and return to Waze to verify that the original route remains active. If the dashboard only shows one app, try “Hey Jarvis” with Waze full-screen and Drive mode on. Talk2AI never claims active route guidance.
+
 ## How it works
 
 - Taps use the car or phone mic. Wake phrases use the phone mic. Text mode prefers Android on-device speech recognition.
@@ -49,7 +51,7 @@ See PRIVACY.md for recognition, provider and memory settings.
 2. Open Talk2AI on the phone, allow the microphone, pick the assistant and paste its key (Anthropic: console.anthropic.com, OpenAI: platform.openai.com, Google: aistudio.google.com; Dot: see below).
 3. Optional: pick the model, a monthly limit, the language, and the voice (Android's text-to-speech settings).
 
-If recognition says the language is downloading, give it a minute on Wi-Fi.
+Before a trip, use **Voice** to prepare the speech packs on Wi-Fi. Check **Conversation** for download progress or a retry. Android may queue the request without reporting a percentage. “Wake off” on the car means the phone is not listening for keywords. Enable Drive mode on the phone while parked and check **Choose assistant by voice** for the “Yo” phrases.
 
 ### Dot via Slack (experimental)
 
