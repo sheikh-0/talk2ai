@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import app.talk2ai.BuildConfig
 import app.talk2ai.R
 import app.talk2ai.assistant.Turn
 import app.talk2ai.settings.SpeechLanguage
@@ -56,13 +57,18 @@ fun MainScreen(ui: PhoneUi, actions: PhoneActions) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Talk2AI", style = MaterialTheme.typography.headlineMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Talk2AI", style = MaterialTheme.typography.headlineMedium)
+                Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
             TalkCard(ui, actions)
             AssistantCard(ui, actions)
             AboutCard(ui.profile, actions.onSaveProfile, ui.facts, actions.onForget)
             ActionsCard(ui, actions)
             VoiceCard(ui, actions)
+            DiagnosticsCard()
         }
     }
 }
@@ -77,6 +83,17 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
             if (talk.transcript.isNotEmpty()) TextButton(onClick = actions.onNewConversation) { Text("New") }
         },
     ) {
+        talk.confirmationId?.let { id ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { actions.onConfirm(id, false) }) { Text("No") }
+                Button(onClick = { actions.onConfirm(id, true) }) { Text("Yes") }
+            }
+        }
+        (talk.local ?: ui.incoming?.takeIf { talk.confirmationId == null })?.let { text ->
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+            if (ui.incoming == text) TextButton(onClick = actions.onDismissMessage) { Text("Dismiss message") }
+            HorizontalDivider()
+        }
         if (!ui.micAllowed) {
             Caption("Talk2AI needs the microphone, in the car and on the phone.")
             Button(onClick = actions.onAllowMic) { Text("Allow microphone") }
@@ -107,7 +124,7 @@ private fun TalkCard(ui: PhoneUi, actions: PhoneActions) {
         talk.transcript.takeLast(VISIBLE_TURNS).forEach { Bubble(it) }
         talk.partial?.takeIf { talk.phase == TalkState.Phase.LISTENING }?.let { Bubble(Turn.user(it), pending = true) }
         if (talk.message != SpeechListener.LANGUAGE_MISSING.message || ui.packs.none { it.language == ui.language }) {
-            talk.message?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
+            talk.message?.takeUnless { it == talk.local }?.let { Caption(it, color = MaterialTheme.colorScheme.error) }
         }
         ui.packs.forEach { pack ->
             Row(verticalAlignment = Alignment.CenterVertically) {

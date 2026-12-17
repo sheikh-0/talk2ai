@@ -1,5 +1,6 @@
 package app.talk2ai.live
 
+import app.talk2ai.diagnostics.Event as Trace
 import app.talk2ai.assistant.AssistantAction
 import app.talk2ai.assistant.AssistantTools
 import app.talk2ai.assistant.TokenUsage
@@ -26,59 +27,75 @@ internal class GeminiLiveConversation(
     private val followUp: () -> Boolean,
     private val blocked: () -> String?,
     private val onUsage: (TokenUsage) -> Unit,
+    private val trace: (String) -> Unit = {},
     private val output: () -> VoiceOutput = ::LiveAudioOut,
 ) : LiveConversation {
-    @Volatile private var muted = false
 
     override suspend fun run(history: List<Turn>, events: LiveEvents): String? {
         return try {
             blocked()?.let { return it }
+            Trace.LIVE_OPEN("voice" to voice, "interrupt" to interrupt)
             val setup = GeminiLiveProtocol.setup(instructions(history), voice, interrupt)
             open(setup).use { wire ->
                 val ready = withTimeoutOrNull(12_000) { wire.receive() }
-                    ?: return "Gemini Live connection timed out."
+                    ?: run {
+                        Trace.LIVE_TIMEOUT("setup" to true)
+                        return "Gemini Live connection timed out."
+                    }
                 if (ready.obj("setupComplete") == null) return GeminiLiveProtocol.FAILED
                 currentCoroutineContext().ensureActive()
                 coroutineScope {
+                    val gate = GeminiMic(wire::send)
+                    Trace.LIVE_READY("interrupt" to interrupt)
+                    trace("ready interrupt=$interrupt")
                     val started = CompletableDeferred<Unit>()
                     val mic = launch(Dispatchers.IO) {
                         input.open().use { stream ->
                             started.complete(Unit)
-                            pump(stream, wire)
+                            pump(stream, gate)
                         }
                     }
                     try {
                         started.await()
-                        Session(wire, events).converse()
+                        Session(wire, events, gate).converse()
                     } finally {
                         mic.cancel()
                     }
                 }
             }
         } catch (e: GeminiFailure) {
+            Trace.LIVE_ERROR("error" to e)
             e.problem
         } catch (e: MicrophoneException) {
+            Trace.MIC_ERROR("error" to e)
             e.message ?: "Microphone unavailable"
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Trace.LIVE_ERROR("error" to e)
             GeminiLiveProtocol.FAILED
         }
     }
 
-    private suspend fun pump(stream: AudioStream, wire: GeminiWire) {
+    private suspend fun pump(stream: AudioStream, gate: GeminiMic) {
         // Native input is already mono PCM16 at 16 kHz. Send 40 ms frames, including silence for VAD.
         val bytes = ByteArray(1280)
         while (currentCoroutineContext().isActive) {
+            val ticket = gate.beforeRead()
             val n = stream.read(bytes)
             currentCoroutineContext().ensureActive()
             if (n < 0) throw GeminiFailure("Microphone stopped.")
             if (n == 0) { delay(10); continue }
-            if (!muted) wire.send(GeminiLiveProtocol.audio(if (n == bytes.size) bytes else bytes.copyOf(n)))
+            gate.accept(ticket, bytes, n)
         }
     }
 
-    private inner class Session(private val wire: GeminiWire, private val events: LiveEvents) {
+    private inner class Session(
+        private val wire: GeminiWire, private val events: LiveEvents, private val gate: GeminiMic,
+    ) {
+        private var emptyRetry = true
+        private var interruptions = 0
+        private var allowInterrupt = interrupt
         private var player: VoiceOutput? = null
         private val question = StringBuilder()
         private val answer = StringBuilder()
@@ -95,7 +112,7 @@ internal class GeminiLiveConversation(
             player?.close()
             player = null
             pending = null
-            muted = false
+            gate.resume()
             waiting = false
             question.clear()
             answer.clear()
@@ -108,25 +125,43 @@ internal class GeminiLiveConversation(
             try {
                 while (currentCoroutineContext().isActive) {
                     val message = withTimeoutOrNull(deadline - now()) { wire.receive() }
-                        ?: return when {
+                    if (message == null) {
+                        Trace.LIVE_TIMEOUT("waiting" to waiting, "completed" to completed)
+                        trace("timeout waiting=$waiting completed=$completed")
+                        return when {
                             waiting -> "Gemini Live took too long to answer."
                             completed -> null
                             else -> TalkEngine.MSG_NOTHING_HEARD
                         }
+                    }
                     currentCoroutineContext().ensureActive()
                     message.obj("usageMetadata")?.let(GeminiLiveProtocol::usage)?.let(onUsage)
                     val content = message.obj("serverContent")
                     if (content?.flag("interrupted") == true || "toolCallCancellation" in message) {
-                        if (!interrupted) reset()
-                        interrupted = true
+                        if (!interrupted) {
+                            // Consecutive interrupted answers can be the speaker feeding the mic.
+                            // Protect the rest of this session without changing the saved switch.
+                            if (++interruptions >= 2) allowInterrupt = false
+                            Trace.LIVE_INTERRUPTED("output" to (player != null), "allowInterrupt" to allowInterrupt)
+                            trace("interrupted output=${player != null} allowInterrupt=$allowInterrupt")
+                            reset()
+                            interrupted = true
+                        }
                     }
                     val activity = message.obj("voiceActivity")?.str("type")
-                    if (activity == "ACTIVITY_START") begin()
-                    if (activity == "ACTIVITY_END" && player == null) events.thinking()
+                    if (activity == "ACTIVITY_START" || activity == "ACTIVITY_END") {
+                        Trace.LIVE_INPUT("start" to (activity == "ACTIVITY_START"), "playing" to (player != null))
+                    }
+                    if (activity == "ACTIVITY_START" && player == null) begin()
+                    if (activity == "ACTIVITY_END" && player == null) {
+                        begin()
+                        events.thinking()
+                    }
                     content?.obj("inputTranscription")?.let { speech ->
                         val delta = speech.str("text").orEmpty()
                         if (delta.isNotEmpty()) {
                             begin()
+                            if (question.isEmpty()) Trace.FIRST_PARTIAL("chars" to delta.length)
                             question.append(delta)
                             if (player == null) events.partial(question.toString())
                         }
@@ -144,7 +179,8 @@ internal class GeminiLiveConversation(
                     val starting = player == null && chunks.isNotEmpty()
                     if (chunks.isNotEmpty()) {
                         if (player == null) {
-                            muted = !interrupt
+                            Trace.LIVE_OUTPUT("muting" to !allowInterrupt)
+                            if (!allowInterrupt) gate.pause()
                             player = output()
                             events.speaking()
                         }
@@ -155,24 +191,56 @@ internal class GeminiLiveConversation(
                     if (player != null && answer.isNotBlank() && ("outputTranscription" in content || starting)) {
                         events.previewAnswer(answer.toString())
                     }
+                    // Gemini can yield for a continuation without producing an answer. Don't
+                    // discard the first clause, run an unconfirmed tool or time out as "thinking".
+                    if (content.flag("waitingForInput") && player == null) {
+                        Trace.LIVE_WAIT("continuation" to true)
+                        trace("waiting for continuation")
+                        pending = null
+                        waiting = false
+                        deadline = now() + 12_000
+                        events.listening()
+                        if (question.isNotBlank()) events.partial(question.toString())
+                        continue
+                    }
                     if (!content.flag("turnComplete")) continue
+                    if (content.str("interactionStatus") == "IN_PROGRESS") {
+                        Trace.LIVE_WAIT("intermediate" to true)
+                        trace("intermediate completion")
+                        begin()
+                        continue
+                    }
                     player?.awaitPlayed()
                     currentCoroutineContext().ensureActive()
                     val action = pending
                     if (action != null) {
                         blocked()?.let { return it }
                         events.act(action)?.let { return it }
-                        if (action is AssistantAction.Navigate || action is AssistantAction.Forget) return null
+                        if (action is AssistantAction.Navigate || action is AssistantAction.Contact || action is AssistantAction.Forget) return null
                     }
-                    if (player == null && action == null) return "Gemini Live returned no audio. Please try again."
+                    if (player == null && action == null) {
+                        Trace.LIVE_EMPTY("canRetry" to emptyRetry)
+                        if (emptyRetry && question.isBlank() && answer.isBlank()) {
+                            emptyRetry = false
+                            trace("empty turn, listening again")
+                            reset()
+                            continue
+                        }
+                        return "Gemini Live returned no audio. Please try again."
+                    }
                     if (question.isNotBlank() && answer.isNotBlank()) {
                         events.heard(question.toString().trim())
                         events.said(answer.toString().trim())
                     }
+                    Trace.LIVE_COMPLETE("audio" to (player != null), "inputChars" to question.length,
+                        "outputChars" to answer.length)
+                    trace("finished audio=${player != null} inputChars=${question.length} outputChars=${answer.length}")
                     completed = true
+                    emptyRetry = true
+                    interruptions = 0
                     if (action is AssistantAction.PlayMusic || !followUp()) return null
                     blocked()?.let { return it }
-                    if (muted) delay(240)
+                    if (!allowInterrupt && player != null) delay(320) // speaker/vehicle audio tail
                     reset()
                 }
                 return null
@@ -200,6 +268,7 @@ internal class GeminiLiveConversation(
                 ?: throw GeminiFailure("I couldn't understand that action.")
             begin()
             if (player == null) events.thinking()
+            Trace.LIVE_TOOL("kind" to pending?.kind)
             wire.send(GeminiLiveProtocol.acknowledge(id, name))
         }
     }

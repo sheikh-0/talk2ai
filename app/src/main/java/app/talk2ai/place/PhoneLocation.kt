@@ -1,7 +1,7 @@
 package app.talk2ai.place
 
 import android.Manifest
-import android.content.Context
+import android.app.Application
 import android.content.pm.PackageManager
 import android.location.Address
 import android.location.Geocoder
@@ -20,7 +20,7 @@ import kotlin.coroutines.resume
  * Where the phone is, as words for the assistant's prompt: the street address Android's geocoder
  * gives, with the coordinates. A recent fix is reused, so asking costs no wait while driving.
  */
-class PhoneLocation(private val context: Context) {
+class PhoneLocation(private val context: Application) {
     private var cached: Pair<Location, String>? = null
 
     /** The place, or null without permission or a fix. */

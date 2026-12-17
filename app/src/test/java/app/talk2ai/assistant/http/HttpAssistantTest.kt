@@ -52,6 +52,16 @@ private fun assistant(protocol: app.talk2ai.assistant.http.Protocol, canned: Can
 
 class OpenAiTest {
 
+    @Test fun diagnosticsOnlyAcceptRecognizedProviderCodes() {
+        fun response(error: String) = JsonResponse(400, Json.parseToJsonElement("""{"error":$error}""").jsonObject)
+        val untrusted = response("""{"code":"user@example.com","status":"secret","message":"secret"}""")
+        assertEquals(ApiError.UNKNOWN, OpenAiProtocol.errorCode(untrusted))
+        assertEquals(ApiError.UNKNOWN, GeminiProtocol.errorCode(untrusted))
+        assertEquals(ApiError.INSUFFICIENT_QUOTA, OpenAiProtocol.errorCode(response("""{"code":"insufficient_quota"}""")))
+        assertEquals(ApiError.API_KEY_INVALID, GeminiProtocol.errorCode(
+            response("""{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}""")))
+    }
+
     private val answer = """
         {"status":"completed","output":[
           {"type":"reasoning","summary":[]},

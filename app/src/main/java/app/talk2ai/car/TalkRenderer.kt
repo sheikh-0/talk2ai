@@ -59,6 +59,7 @@ class TalkRenderer {
     }
 
     private fun copy(state: TalkState, provider: Provider, car: CarStatus): Copy {
+        paneDetail(state, car)?.let { return Copy(provider.label, it, null, false) }
         val prompt = state.transcript.lastOrNull { it.role == Turn.Role.USER }?.text
         val reply = state.transcript.lastOrNull()?.takeIf { it.role == Turn.Role.ASSISTANT }?.text
         val status = when (state.phase) {

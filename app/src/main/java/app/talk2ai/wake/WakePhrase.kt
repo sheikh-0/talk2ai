@@ -1,5 +1,6 @@
 package app.talk2ai.wake
 
+import app.talk2ai.diagnostics.Event as Trace
 import app.talk2ai.assistant.Provider
 import kotlinx.serialization.json.*
 
@@ -17,9 +18,17 @@ enum class WakePhrase(val provider: Provider?, vararg val phrases: String) {
         fun match(json: String, named: Boolean): WakePhrase? {
             val result = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
             val words = (result["result"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return null
-            if (words.size !in 2..5 || words.any { ((it["conf"] as? JsonPrimitive)?.doubleOrNull ?: 0.0) < 0.75 }) return null
+            val confident = words.all { ((it["conf"] as? JsonPrimitive)?.doubleOrNull ?: 0.0) >= 0.75 }
+            if (words.size !in 2..5 || !confident) {
+                Trace.WAKE_RESULT("count" to words.size, "confident" to confident, "accepted" to false)
+                return null
+            }
             val phrase = words.joinToString(" ") { (it["word"] as? JsonPrimitive)?.contentOrNull.orEmpty() }
-            return entries.firstOrNull { (named || it == DEFAULT) && phrase in it.phrases }
+            val match = entries.firstOrNull { phrase in it.phrases }
+            val accepted = match != null && (named || match == DEFAULT)
+            Trace.WAKE_RESULT("count" to words.size, "confident" to true, "matched" to match,
+                "named" to named, "accepted" to accepted)
+            return match.takeIf { accepted }
         }
     }
 }

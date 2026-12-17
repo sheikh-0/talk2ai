@@ -14,13 +14,15 @@ class Endpointer(private val config: Config = Config()) {
         /** Give up when nothing is said for this long. */
         val noSpeechTimeoutMs: Long = 8_000,
         /** Speech has ended after this much quiet. */
-        val endSilenceMs: Long = 1_200,
+        val endSilenceMs: Long = 1_850,
         /** A single utterance is cut off after this long. */
         val maxUtteranceMs: Long = 30_000,
         /** Sound this long counts as speech, not a click or a bump. */
         val minSpeechMs: Long = 150,
         /** The first part of the audio sets the starting noise floor. */
         val calibrationMs: Long = 200,
+        /** Hard cap even if callbacks keep reporting fragments against road noise. */
+        val maxSessionMs: Long = Long.MAX_VALUE,
     )
 
     enum class Decision { CONTINUE, END_OF_SPEECH, NO_SPEECH, TOO_LONG }
@@ -35,12 +37,13 @@ class Endpointer(private val config: Config = Config()) {
 
     val heardSpeech: Boolean get() = speechStartMs >= 0
 
-    fun accept(pcm: ByteArray, length: Int): Decision {
+    fun accept(pcm: ByteArray, length: Int, recognizedWords: Boolean = false): Decision {
         val samples = length / BYTES_PER_SAMPLE
         if (samples == 0) return Decision.CONTINUE
         val durationMs = samples * MS_PER_SECOND / config.sampleRate
         val energy = meanSquare(pcm, samples)
         elapsedMs += durationMs
+        if (elapsedMs >= config.maxSessionMs) return Decision.TOO_LONG
 
         if (calibrationMs < config.calibrationMs) {
             calibrationSum += energy * durationMs
@@ -62,7 +65,10 @@ class Endpointer(private val config: Config = Config()) {
             noiseFloor = max(noiseFloor + (energy - noiseFloor) * rate, MIN_NOISE_FLOOR)
         }
 
+        // Quiet words and speech during calibration can sit under the energy threshold.
+        // Leave those turns to the recognizer's bounded word/pause timer.
         return when {
+            !heardSpeech && recognizedWords -> Decision.CONTINUE
             heardSpeech && silenceMs >= config.endSilenceMs -> Decision.END_OF_SPEECH
             heardSpeech && elapsedMs - speechStartMs >= config.maxUtteranceMs -> Decision.TOO_LONG
             !heardSpeech && elapsedMs >= config.noSpeechTimeoutMs -> Decision.NO_SPEECH

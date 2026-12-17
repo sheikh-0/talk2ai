@@ -71,6 +71,160 @@ class TalkEngineTest {
         }
     }
 
+    @Test fun ordinaryQuestionsBypassLocalContactRouting() = runTest {
+        val questions = listOf("Call me a taxi", "phone number of the pharmacy",
+            "reply with a short answer", "ответь мне по-русски")
+        for (text in questions) {
+            assertNull(text, ContactCommands.parse(text))
+            val h = harness(Reply.Done("OK"))
+            h.engine.start(FakeListener(Heard.Speech(text)))
+            advanceUntilIdle()
+            assertEquals(text, listOf(listOf(Turn.user(text))), h.assistant.received)
+            assertEquals(listOf("OK"), h.voice.said)
+            assertTrue(h.ran.isEmpty())
+        }
+    }
+
+    @Test fun unresolvedPhoneAndReplyCandidatesFallThroughOnceButExplicitRequestsStayLocal() = runTest {
+        val assistant = FakeAssistant(Reply.Done("One"), Reply.Done("Two"))
+        val voice = FakeVoice()
+        val actions = object : ActionRunner {
+            override suspend fun run(action: AssistantAction): String? = error("No actions")
+            override suspend fun prepare(request: AssistantAction.Contact) = ContactPlan.Unmatched("Unavailable")
+        }
+        val engine = TalkEngine(this, assistant, voice, FakeFocus(), { false }, actions)
+        val ordinary = listOf("Call of the wild author", "Reply concisely")
+        for (text in ordinary + listOf("Text Jo saying hello", "Call Jo on WhatsApp", "Read my message")) {
+            engine.start(FakeListener(Heard.Speech(text)))
+            advanceUntilIdle()
+        }
+        assertEquals(ordinary, assistant.received.map { it.last().text })
+        assertEquals(listOf("One", "Two", "Unavailable", "Unavailable", "Unavailable"), voice.said)
+    }
+
+    @Test fun matchedCallsAndRepliesPrepareOnceAndKeepReadbacksPrivate() = runTest {
+        val assistant = FakeAssistant()
+        val voice = FakeVoice().apply { hang = true }
+        val prepared = mutableListOf<AssistantAction.Operation>()
+        val actions = object : ActionRunner {
+            override suspend fun run(action: AssistantAction): String? = error("No actions")
+            override suspend fun prepare(request: AssistantAction.Contact): ContactPlan {
+                prepared += request.operation
+                return ContactPlan.Confirm("Private details") { error("No approval") }
+            }
+        }
+        val engine = TalkEngine(this, assistant, voice, FakeFocus(), { false }, actions)
+        for (text in listOf("Call Alex", "Reply I'm outside")) {
+            engine.start(FakeListener(Heard.Speech(text)))
+            runCurrent()
+            assertTrue(engine.state.value.privateReadback)
+            assertEquals("Private details", engine.state.value.local)
+            engine.stop()
+            advanceUntilIdle()
+            assertNull(engine.state.value.local)
+        }
+        assertEquals(listOf(AssistantAction.Operation.PHONE, AssistantAction.Operation.REPLY), prepared)
+        assertTrue(assistant.received.isEmpty())
+    }
+
+    @Test fun contactActionsAreLocalAndRequireSeparateApproval() = runTest {
+        val assistant = FakeAssistant()
+        val voice = FakeVoice()
+        val executed = mutableListOf<AssistantAction.Contact>()
+        val actions = object : ActionRunner {
+            override suspend fun run(action: AssistantAction): String? = error("No unconfirmed effects")
+            override suspend fun prepare(request: AssistantAction.Contact) = ContactPlan.Confirm("Approve?") {
+                executed.add(request)
+                null
+            }
+        }
+        val engine = TalkEngine(this, assistant, voice, FakeFocus(), { true }, actions)
+        for (answer in listOf(Heard.Silence, Heard.Speech("no"), Heard.Speech("yes but wait"))) {
+            engine.start(FakeListener(Heard.Speech("Call Кошка on whatsapp"), answer))
+            advanceUntilIdle()
+            assertTrue(executed.isEmpty())
+        }
+        engine.start(FakeListener(Heard.Speech("Call Кошка on whatsapp"), Heard.Speech("да")))
+        advanceUntilIdle()
+        assertEquals(AssistantAction.Contact(AssistantAction.Operation.WHATSAPP, "Кошка"), executed.single())
+        engine.startLive(FakeListener(Heard.Speech("כן"))) { _, events ->
+            val result = events.act(AssistantAction.Contact(AssistantAction.Operation.REPLY, body = "👍"))
+            assertEquals(1, executed.size)
+            result
+        }
+        advanceUntilIdle()
+        assertEquals("👍", executed.last().body)
+        assertTrue(assistant.received.isEmpty())
+        assertTrue(engine.state.value.transcript.isEmpty())
+    }
+
+    @Test fun wazeExplainsBeforeHandoffForSavedAndConfirmedRoutesWithoutClaimingSuccess() = runTest {
+        val route = AssistantAction.Navigate("Test", waze = true)
+        val reply = Reply.Done("Waze started", actions = listOf(route))
+        val voice = FakeVoice()
+        val message = "Android Auto chooses the map app."
+        var requireApproval = false
+        var sent = 0
+        val runner = object : ActionRunner {
+            override suspend fun run(action: AssistantAction): String? = error("Use the navigation path")
+            override fun confirmation(destination: String) = if (requireApproval) "Confirm?" else null
+            override suspend fun navigate(route: AssistantAction.Navigate, announce: suspend (String) -> Unit): String? {
+                announce(message)
+                assertEquals(message, voice.said.last())
+                sent++
+                return null
+            }
+        }
+        val engine = TalkEngine(this, FakeAssistant(reply), voice, FakeFocus(), { true }, runner)
+        engine.start(FakeListener(Heard.Speech("Waze home")))
+        runCurrent()
+        assertEquals(listOf(message), voice.said)
+        assertEquals(message, engine.state.value.local)
+        assertNull(engine.state.value.message)
+        requireApproval = true
+        engine.startLive(FakeListener(Heard.Speech("no"))) { _, events -> events.act(route) }
+        runCurrent()
+        assertEquals(1, sent)
+        assertNull(engine.state.value.local)
+        engine.startLive(FakeListener(Heard.Speech("yes"))) { _, events -> events.act(route) }
+        runCurrent()
+        assertEquals(2, sent)
+        assertEquals(message, engine.state.value.local)
+        advanceUntilIdle()
+        assertNull(engine.state.value.local)
+    }
+
+    @Test fun pendingCallInstructionsRemainLocalAndNewChatClearsThem() = runTest {
+        val voice = FakeVoice()
+        val message = "When parked, tap the notification."
+        val runner = object : ActionRunner {
+            override suspend fun run(action: AssistantAction): String? = error("No direct action")
+            override suspend fun prepare(request: AssistantAction.Contact) = ContactPlan.Confirm("Call?") { message }
+        }
+        val engine = TalkEngine(this, FakeAssistant(), voice, FakeFocus(), { true }, runner)
+        engine.start(FakeListener(Heard.Speech("Call Alex on WhatsApp"), Heard.Speech("yes")))
+        runCurrent()
+        assertEquals(listOf("Call?", message), voice.said)
+        assertEquals(message, engine.state.value.local)
+        assertTrue(engine.state.value.transcript.isEmpty())
+        assertFalse(engine.state.value.active)
+        engine.newConversation()
+        assertNull(engine.state.value.local)
+        advanceUntilIdle()
+        assertEquals(TalkState(), engine.state.value)
+    }
+
+    @Test fun localMessageDoesNotReachTheModelOrStartAnotherTurn() = runTest {
+        val h = harness(Reply.Done("OK"))
+        h.engine.announce("private text 👋")
+        advanceUntilIdle()
+        assertEquals(listOf("private text 👋"), h.voice.said)
+        assertNull(h.engine.state.value.local)
+        h.engine.start(FakeListener(Heard.Speech("Hello")))
+        advanceUntilIdle()
+        assertEquals(listOf(Turn.user("Hello")), h.assistant.received.single())
+    }
+
     private class Harness(scope: CoroutineScope, vararg replies: Reply, followUp: Boolean = false, focusGranted: Boolean = true) {
         val assistant = FakeAssistant(*replies)
         val voice = FakeVoice()
@@ -193,6 +347,36 @@ class TalkEngineTest {
         assertEquals(TalkState.Phase.IDLE, h.engine.state.value.phase)
         assertEquals(1, h.focus.released)
         assertEquals(2, h.engine.state.value.transcript.size)
+    }
+
+    @Test fun delayedLossFromOldSessionCannotCancelTheNextOne() = runTest {
+        val h = harness()
+        h.engine.startLive { _, _ -> null }
+        advanceUntilIdle()
+        val stale = h.focus.onLost!!
+        h.engine.startLive { _, events -> events.listening(); awaitCancellation() }
+        runCurrent()
+        stale()
+        runCurrent()
+        assertTrue(h.engine.state.value.active)
+        h.engine.stop()
+        advanceUntilIdle()
+    }
+
+    @Test fun firstListenIsNotAFollowUpJustBecauseHistoryExists() = runTest {
+        val h = harness()
+        h.engine.startLive { _, events -> events.heard("First"); events.said("Done"); null }
+        advanceUntilIdle()
+        h.engine.startLive { _, events ->
+            events.listening()
+            assertFalse(h.engine.state.value.followUp)
+            events.heard("Next")
+            events.said("OK")
+            events.listening()
+            assertTrue(h.engine.state.value.followUp)
+            null
+        }
+        advanceUntilIdle()
     }
 
     @Test

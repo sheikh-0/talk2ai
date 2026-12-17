@@ -35,6 +35,24 @@ class EndpointerTest {
         return Endpointer.Decision.CONTINUE
     }
 
+    @Test fun approvalAcceptsVeryShortWordsAndEndsWithinASecondOfQuiet() {
+        val input = Endpointer(ConfirmationWindow.endpoint)
+        input.feed(220) { chunk(40) }
+        input.feed(80) { chunk(5000) }
+        assertTrue(input.heardSpeech)
+        assertEquals(Endpointer.Decision.CONTINUE, input.feed(720) { chunk(40) })
+        assertEquals(Endpointer.Decision.END_OF_SPEECH, input.feed(20) { chunk(40) })
+    }
+
+    @Test fun silenceAndEndlessFragmentsHaveSeparateShortCaps() {
+        assertEquals(Endpointer.Decision.NO_SPEECH,
+            Endpointer(ConfirmationWindow.endpoint).feed(3200) { chunk(0) })
+        val input = Endpointer(ConfirmationWindow.endpoint)
+        val frame = chunk(10)
+        repeat(199) { assertEquals(Endpointer.Decision.CONTINUE, input.accept(frame, frame.size, true)) }
+        assertEquals(Endpointer.Decision.TOO_LONG, input.accept(frame, frame.size, true))
+    }
+
     @Test
     fun `quiet road noise alone ends as no speech at the timeout`() {
         val endpointer = Endpointer(config)

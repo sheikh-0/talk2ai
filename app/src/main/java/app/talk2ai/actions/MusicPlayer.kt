@@ -1,5 +1,6 @@
 package app.talk2ai.actions
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -32,6 +33,7 @@ class MusicPlayer(private val context: Context, private val listener: ComponentN
         session()?.let { return@withContext playIn(it, link) }
         if (!hasAccess()) return@withContext MSG_NO_ACCESS
         wakeService()?.let { return@withContext playIn(it, link) }
+        Trace.MUSIC_PLAYER("fallback" to true)
         Log.d(TAG, "Music: no YouTube Music session, opening the link")
         if (!hasAccess()) return@withContext MSG_NO_ACCESS
         try {
@@ -103,6 +105,7 @@ class MusicPlayer(private val context: Context, private val listener: ComponentN
                 while (!isPlaying(controller)) delay(POLL_MS)
                 true
             } ?: false
+            Trace.MUSIC_PLAYER("attempt" to (attempt + 1), "playing" to playing)
             Log.d(TAG, "Music: attempt ${attempt + 1}, ${if (playing) "playing" else "state ${controller.playbackState?.state}"}")
             if (playing) return null
         }

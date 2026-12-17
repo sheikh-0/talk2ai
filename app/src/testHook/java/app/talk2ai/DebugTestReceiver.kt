@@ -7,6 +7,8 @@ import android.util.Log
 import app.talk2ai.assistant.AiModel
 import app.talk2ai.assistant.Provider
 import app.talk2ai.voice.WavFileInput
+import app.talk2ai.talk.Heard
+import app.talk2ai.settings.SpeechLanguage
 import java.io.File
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
@@ -31,23 +33,37 @@ class DebugTestReceiver : BroadcastReceiver() {
         intent.getStringExtra("model")?.let(AiModel::byId)?.let(settings::setModel)
         if (intent.hasExtra("search")) settings.setWebSearch(intent.getBooleanExtra("search", true))
         when (intent.getStringExtra("action")) {
+            "liveReplay" -> {
+                val pending = goAsync()
+                MainScope().launch {
+                    try {
+                        val ok = withTimeoutOrNull(8_000L) { replayLive() }
+                        pending.setResultCode(when (ok) { true -> 1; false -> 2; null -> 3 })
+                    } finally {
+                        pending.finish()
+                    }
+                }
+                return
+            }
             "stop" -> return AppGraph.engine.stop()
             "render" -> return renderFrames(context, intent)
             "paneTest" -> {
-                val layout = app.talk2ai.car.StatusPane {}
-                val code = runCatching {
-                    for (api in listOf(1, 4, 7)) for (provider in Provider.entries) {
-                        for (phase in app.talk2ai.talk.TalkState.Phase.entries) {
-                            val state = app.talk2ai.talk.TalkState(phase, partial = "private")
-                            val pane = layout.build(api, state, provider, app.talk2ai.car.CarStatus(true)).pane
-                            check(pane.rows.single().texts.single().toString().contains(provider.label))
-                            check((pane.image ?: pane.rows.single().image) != null)
-                            check(pane.actions.single().title.toString() == if (state.active) "Stop" else "Talk")
-                        }
-                    }
-                    60
-                }.onFailure { Log.e(TAG, "Pane check failed", it) }.getOrDefault(-1)
+                val code = runCatching { checkCarControls(context) }
+                    .onFailure { Log.e(TAG, "Pane check failed", it) }.getOrDefault(-1)
                 setResultCode(code)
+                return
+            }
+            "chooseProvider" -> {
+                if (!context.packageName.endsWith(".debug")) return
+                val choice = intent.getStringExtra("choice")?.let(Provider::byName) ?: return
+                AppGraph.chooseProvider(choice)
+                if (AppGraph.conversationProvider.value == choice && settings.provider.value == choice) setResultCode(1)
+                return
+            }
+            "checkProvider" -> {
+                if (!context.packageName.endsWith(".debug")) return
+                val choice = intent.getStringExtra("choice")?.let(Provider::byName) ?: return
+                if (AppGraph.conversationProvider.value == choice && settings.provider.value == choice) setResultCode(1)
                 return
             }
             "memoryWrite", "memoryRead" -> {
@@ -124,6 +140,90 @@ class DebugTestReceiver : BroadcastReceiver() {
             .firstOrNull(File::exists) ?: File(context.filesDir, File(name).name)
         if (!file.exists()) {
             Log.w(TAG, "Test file missing: ${file.name}")
+            return
+        }
+        // Exercise the real local confirmation path with synthetic WAV input. No mic, AI or action.
+        if (intent.getStringExtra("action") == "approvalReplay") {
+            if (!context.packageName.endsWith(".debug") ||
+                !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return
+            val primary = SpeechLanguage.byTag(intent.getStringExtra("primary")) ?: SpeechLanguage.ENGLISH
+            val second = SpeechLanguage.byTag(intent.getStringExtra("second"))
+            val listener = app.talk2ai.voice.SpeechListener(context, WavFileInput(file), { primary.locale },
+                AppGraph.speechPacks, secondLanguage = { second?.locale },
+                approvalCue = { app.talk2ai.voice.CueMask(it, 100) })
+            val pending = goAsync()
+            MainScope().launch {
+                try {
+                    val result = withTimeoutOrNull(app.talk2ai.voice.ConfirmationWindow.DEADLINE_MS) {
+                        listener.confirm({}, {})
+                    }
+                    pending.setResultCode(when (result) {
+                        is Heard.Speech -> when {
+                            app.talk2ai.talk.RouteCheck.accepted(result.text) -> 1
+                            result.text.trim().trimEnd('.', '!', '?').lowercase() in listOf("no", "нет", "לא") -> 2
+                            else -> 3
+                        }
+                        Heard.Silence -> 4
+                        is Heard.Failed -> 5
+                        null -> 6
+                    })
+                } finally { pending.finish() }
+            }
+            return
+        }
+        // A real readback, followed by a synthetic confirmation. Never accept a destination
+        // or a contact from adb, and never invoke an AI provider.
+        if (intent.getStringExtra("action") == "routeTest") {
+            if (!context.packageName.endsWith(".debug") || AppGraph.engine.state.value.active) return
+            val car = AppGraph.car != null
+            if (intent.getBooleanExtra("car", true) != car) {
+                setResultCode(4)
+                return
+            }
+            settings.setLanguage(SpeechLanguage.byTag(intent.getStringExtra("primary")) ?: SpeechLanguage.ENGLISH)
+            settings.setSecondLanguage(null)
+            settings.setAnswerLanguage(SpeechLanguage.byTag(intent.getStringExtra("prompt")) ?: SpeechLanguage.ENGLISH)
+            val pending = goAsync()
+            MainScope().launch {
+                try {
+                    val engine = AppGraph.engine
+                    val mic = AppGraph.car?.takeIf { intent.getBooleanExtra("headUnitMic", false) }
+                        ?.let { app.talk2ai.voice.CarMicInput(it) }
+                    val listener = AppGraph.listener(if (mic == null) WavFileInput(file) else replayOnRecorder(mic, file))
+                    engine.startLive(listener, requireFocus = car, live = replayRoute(mic ?: WavFileInput(file)))
+                    val complete = withTimeoutOrNull(35_000) { engine.awaitIdle(); true } == true
+                    if (!complete) engine.stop()
+                    pending.setResultCode(when {
+                        !complete -> 5
+                        engine.state.value.message == "Navigation cancelled" -> 2
+                        engine.state.value.message != null -> 3
+                        else -> 1
+                    })
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
+        // A synthetic recording only, no assistant, TTS, or logging the recognized words.
+        if (intent.getStringExtra("action") == "recognize") {
+            if (!context.packageName.endsWith(".debug")) return
+            SpeechLanguage.byTag(intent.getStringExtra("primary"))?.let(settings::setLanguage)
+            settings.setSecondLanguage(SpeechLanguage.byTag(intent.getStringExtra("second")))
+            val expected = intent.getStringExtra("contains").orEmpty().split(",")
+            val pending = goAsync()
+            MainScope().launch {
+                try {
+                    val heard = AppGraph.listener(WavFileInput(file)).listen(false) {}
+                    pending.setResultCode(when (heard) {
+                        is Heard.Speech -> if (expected.all { heard.text.contains(it, true) }) 1 else 2
+                        is Heard.Failed -> 3
+                        Heard.Silence -> 4
+                    })
+                } finally {
+                    pending.finish()
+                }
+            }
             return
         }
         val onDevice = intent.getBooleanExtra("ondevice", true)

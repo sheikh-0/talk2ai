@@ -13,6 +13,12 @@ sealed interface Heard {
 /** Listens for one utterance. [followUp] is true when listening again right after an answer. */
 interface Listener {
     suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard
+
+    /** A separate local turn after the destination has been read aloud. */
+    suspend fun confirm(onOpen: () -> Unit, onPartial: (String) -> Unit): Heard {
+        onOpen()
+        return listen(true, onPartial)
+    }
 }
 
 /** Speaks [text] aloud and returns once it has been said (or stopped). */

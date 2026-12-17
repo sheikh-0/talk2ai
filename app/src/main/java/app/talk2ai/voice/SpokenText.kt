@@ -8,6 +8,7 @@ object SpokenText {
     /** Switch voices for an embedded address, keeping numbers with the preceding street. */
     fun parts(text: String, preferred: java.util.Locale): List<Part> {
         val parts = mutableListOf<Part>()
+        val japanese by lazy { text.any { it in '\u3040'..'\u30ff' } }
         var locale = preferred
         var start = 0
         text.forEachIndexed { index, c ->
@@ -15,7 +16,14 @@ object SpokenText {
                 !c.isLetter() -> return@forEachIndexed
                 c in '\u0590'..'\u05ff' -> java.util.Locale.forLanguageTag("he-IL")
                 c in '\u0400'..'\u04ff' -> if (preferred.language == "uk") preferred else java.util.Locale.forLanguageTag("ru-RU")
-                c in 'A'..'Z' || c in 'a'..'z' -> if (preferred.language in setOf("ru", "uk", "he", "iw")) java.util.Locale.US else preferred
+                c in '\u0600'..'\u06ff' -> java.util.Locale.forLanguageTag("ar")
+                c in '\u0900'..'\u097f' -> java.util.Locale.forLanguageTag("hi-IN")
+                c in '\u0370'..'\u03ff' -> java.util.Locale.forLanguageTag("el-GR")
+                c in '\u0e00'..'\u0e7f' -> java.util.Locale.forLanguageTag("th-TH")
+                c in '\uac00'..'\ud7af' -> java.util.Locale.KOREAN
+                c in '\u3040'..'\u30ff' -> java.util.Locale.JAPANESE
+                c in '\u4e00'..'\u9fff' -> if (japanese) java.util.Locale.JAPANESE else java.util.Locale.CHINESE
+                Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN -> if (preferred.language in setOf("ru", "uk", "he", "iw")) java.util.Locale.US else preferred
                 else -> preferred
             }
             if (locale.language != next.language) {

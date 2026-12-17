@@ -1,6 +1,7 @@
 package app.talk2ai.assistant.slack
 
 import app.talk2ai.assistant.Assistant
+import app.talk2ai.diagnostics.Event as Trace
 import app.talk2ai.assistant.Provider
 import app.talk2ai.assistant.Reply
 import app.talk2ai.assistant.Turn
@@ -31,7 +32,6 @@ class SlackDotAssistant(
     private val sendAsUser: suspend (dotNames: List<String>, text: String) -> Boolean,
     private val announce: suspend (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
-    private val onError: (String) -> Unit = {},
     private val pollMs: Long = POLL_MS,
     private val quietMs: Long = QUIET_MS,
     private val holdingQuietMs: Long = HOLDING_QUIET_MS,
@@ -54,11 +54,18 @@ class SlackDotAssistant(
             val chat = chat?.takeIf { it.token == key } ?: find(slack, key).also { chat = it; seen = null }
             converse(slack, chat, question)
         } catch (e: SlackError) {
-            onError("Slack error ${e.code}${e.needed?.let { " (needs $it)" } ?: ""}")
-            if (e.code in TOKEN_ERRORS) chat = null
-            Reply.Failed(message(e))
+            val issue = when (e.code) {
+                in TOKEN_ERRORS -> Issue.AUTH
+                "missing_scope" -> Issue.MISSING_SCOPE
+                NO_DOT -> Issue.NO_DOT
+                "ratelimited" -> Issue.RATE_LIMIT
+                else -> Issue.UNKNOWN
+            }
+            Trace.SLACK_REPLY("failed" to true, "code" to issue)
+            if (issue == Issue.AUTH) chat = null
+            Reply.Failed(message(issue, e))
         } catch (e: IOException) {
-            onError("Slack unreachable: ${e.javaClass.simpleName}")
+            Trace.SLACK_REPLY("failed" to true, "error" to e)
             Reply.Failed(MSG_OFFLINE)
         }
     }
@@ -129,12 +136,14 @@ class SlackDotAssistant(
         return Chat(key, me, channel, names)
     }
 
-    private fun message(e: SlackError): String = when (e.code) {
-        in TOKEN_ERRORS -> "Slack rejected the token. Check it in the phone app"
-        "missing_scope" -> "The Slack token is missing a permission${e.needed?.let { ": $it" } ?: ""}"
-        NO_DOT -> "Couldn't find Dot in Slack. Open a direct message with your dot there first"
-        "ratelimited" -> "Slack is busy. Try again in a minute"
-        else -> "Slack didn't answer properly"
+    private enum class Issue { AUTH, MISSING_SCOPE, NO_DOT, RATE_LIMIT, UNKNOWN }
+
+    private fun message(issue: Issue, e: SlackError): String = when (issue) {
+        Issue.AUTH -> "Slack rejected the token. Check it in the phone app"
+        Issue.MISSING_SCOPE -> "The Slack token is missing a permission${e.needed?.let { ": $it" } ?: ""}"
+        Issue.NO_DOT -> "Couldn't find Dot in Slack. Open a direct message with your dot there first"
+        Issue.RATE_LIMIT -> "Slack is busy. Try again in a minute"
+        Issue.UNKNOWN -> "Slack didn't answer properly"
     }
 
     companion object {

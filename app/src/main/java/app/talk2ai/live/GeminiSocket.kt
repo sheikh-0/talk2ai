@@ -1,5 +1,6 @@
 package app.talk2ai.live
 
+import app.talk2ai.diagnostics.Event as Trace
 import java.io.Closeable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +35,7 @@ internal class GeminiSocket(
             .addQueryParameter("key", key.trim()).build()).build(),
         object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                Trace.LIVE_CONNECTED("status" to response.code)
                 if (!webSocket.send(setup.toString())) fail(GeminiLiveProtocol.FAILED)
             }
 
@@ -44,11 +46,13 @@ internal class GeminiSocket(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Trace.LIVE_CLOSING("code" to code)
                 fail(GeminiLiveProtocol.problem(code, reason))
                 webSocket.close(1000, null)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Trace.LIVE_ERROR("status" to response?.code, "error" to t)
                 fail(if (response == null) "Can't reach Gemini Live. Check the phone's connection."
                     else GeminiLiveProtocol.problem(response.code))
             }
@@ -58,6 +62,7 @@ internal class GeminiSocket(
     override suspend fun receive(): JsonObject {
         val frame = GeminiLiveProtocol.parse(frames.receive())
         frame.obj("error")?.let {
+            Trace.LIVE_ERROR("code" to it.str("code")?.toIntOrNull())
             throw GeminiFailure(GeminiLiveProtocol.problem(it.str("code")?.toIntOrNull(),
                 it.str("status").orEmpty() + " " + it.str("message").orEmpty()))
         }
@@ -71,6 +76,7 @@ internal class GeminiSocket(
     }
 
     override fun close() {
+        Trace.LIVE_CLOSED()
         frames.cancel()
         if (!socket.close(1000, null)) socket.cancel()
     }

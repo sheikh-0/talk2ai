@@ -1,5 +1,6 @@
 package app.talk2ai.assistant.http
 
+import app.talk2ai.diagnostics.Event as Trace
 import app.talk2ai.assistant.AiModel
 import app.talk2ai.assistant.Assistant
 import app.talk2ai.assistant.AssistantPrompt
@@ -10,6 +11,18 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.time.LocalDate
+
+/** Only known codes can enter diagnostics. Provider strings can contain credentials or user text. */
+enum class ApiError {
+    API_KEY_INVALID, INVALID_API_KEY, INSUFFICIENT_QUOTA, CREDIT_BALANCE_EXHAUSTED,
+    RATE_LIMIT_EXCEEDED, RESOURCE_EXHAUSTED, FAILED_PRECONDITION, UNAUTHENTICATED,
+    PERMISSION_DENIED, INVALID_ARGUMENT, INVALID_REQUEST_ERROR, MODEL_NOT_FOUND,
+    NOT_FOUND, UNAVAILABLE, INTERNAL, SERVER_ERROR, UNKNOWN;
+
+    companion object {
+        internal fun from(code: String?) = entries.firstOrNull { it.name.equals(code, ignoreCase = true) } ?: UNKNOWN
+    }
+}
 
 /** How one provider's REST API is spoken: pure, so it is tested without a network. */
 interface Protocol {
@@ -30,8 +43,7 @@ interface Protocol {
     /** Whether a failed response may be because the model can't search and use the app's tools at once. */
     fun retryWithoutSearch(response: JsonResponse): Boolean = false
 
-    /** What to log about a failed response: status and error code only, never the message (it can quote the key). */
-    fun errorSummary(response: JsonResponse): String
+    fun errorCode(response: JsonResponse): ApiError
 }
 
 /** Answers through a provider's REST API with the key and model chosen on the phone, read per call. */
@@ -49,7 +61,6 @@ class HttpAssistant(
     private val place: suspend () -> String? = { null },
     private val today: () -> LocalDate = LocalDate::now,
     private val api: JsonApi = JsonApi(),
-    private val onError: (String) -> Unit = {},
     private val retryDelayMs: Long = RETRY_DELAY_MS,
 ) : Assistant {
 
@@ -65,17 +76,19 @@ class HttpAssistant(
 
         var attempt = 0
         while (true) {
+            Trace.HTTP_CALL("provider" to provider, "model" to model, "attempt" to attempt)
             val response = try {
                 api.post(protocol.url(model), protocol.headers(key), body)
             } catch (e: IOException) {
-                onError("${provider.label} unreachable: ${e.javaClass.simpleName}: ${e.message}")
+                Trace.HTTP_ERROR("provider" to provider, "error" to e)
                 return Reply.Failed("Can't reach ${provider.label}. Check the phone's connection")
             }
+            Trace.HTTP_RESPONSE("provider" to provider, "status" to response.status)
             if (response.ok) return protocol.parse(response.body, model)
-            onError("${provider.label} ${protocol.errorSummary(response)}")
-            // Not every model takes web search together with the app's tools: retry without search.
-            if (search && attempt == 0 && protocol.retryWithoutSearch(response)) {
-                onError("${provider.label}: retrying without web search")
+            val retryWithoutSearch = search && attempt == 0 && protocol.retryWithoutSearch(response)
+            Trace.HTTP_ERROR("provider" to provider, "model" to model, "status" to response.status,
+                "code" to protocol.errorCode(response), "retryWithoutSearch" to retryWithoutSearch)
+            if (retryWithoutSearch) {
                 body = protocol.body(system, turns, model, webSearch = false)
                 attempt++
                 continue

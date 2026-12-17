@@ -1,5 +1,6 @@
 package app.talk2ai.car
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.graphics.Rect
 import android.os.Handler
 import android.os.HandlerThread
@@ -109,6 +110,8 @@ class SurfaceRenderer(
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         synchronized(lock) {
+            Trace.SURFACE_AVAILABLE("width" to surfaceContainer.width, "height" to surfaceContainer.height,
+                "dpi" to surfaceContainer.dpi)
             surface = surfaceContainer.surface
             width = surfaceContainer.width
             height = surfaceContainer.height
@@ -118,6 +121,7 @@ class SurfaceRenderer(
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        Trace.SURFACE_LOST()
         synchronized(lock) {
             surface = null
             // A recreated surface may differ in size; wait for the host to resend its areas.
@@ -168,6 +172,7 @@ class SurfaceRenderer(
             }
         } catch (e: RuntimeException) {
             // A failed frame is skipped instead of crashing the app on the car screen.
+            Trace.SURFACE_ERROR("error" to e)
             Log.w(TAG, "Surface draw failed", e)
         }
         return OrbMotion.animates(state.phase)

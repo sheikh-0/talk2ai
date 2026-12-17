@@ -90,12 +90,12 @@ object OpenAiProtocol : Protocol {
         else -> "ChatGPT API error ${response.status}"
     }
 
-    override fun errorSummary(response: JsonResponse) = "HTTP ${response.status} ${errorCode(response) ?: ""}".trim()
+    override fun errorCode(response: JsonResponse): ApiError {
+        val error = response.body?.get("error").obj()
+        return ApiError.from(error?.get("code").str() ?: error?.get("type").str())
+    }
 
-    private fun errorCode(response: JsonResponse): String? =
-        response.body?.get("error").obj()?.let { it["code"].str() ?: it["type"].str() }
-
-    private val OUT_OF_CREDIT = setOf("insufficient_quota", "credit_balance_exhausted")
+    private val OUT_OF_CREDIT = setOf(ApiError.INSUFFICIENT_QUOTA, ApiError.CREDIT_BALANCE_EXHAUSTED)
     private const val MAX_OUTPUT_TOKENS = 4_000
 }
 

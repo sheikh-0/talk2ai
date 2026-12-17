@@ -1,6 +1,8 @@
 package app.talk2ai.assistant.slack
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.app.Notification
+import app.talk2ai.AppGraph
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
@@ -14,8 +16,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Keeps the Reply button of the newest Slack notification, so [send] can answer as the user:
  * Slack sends a notification reply as the user, which Dot answers, while it ignores messages
- * posted through the API. Only Slack's notifications are looked at, and only their titles and
- * reply action are kept; message text is never read, kept or logged.
+ * posted through the API. Slack uses only titles and reply actions.
+ * Optional WhatsApp and SMS previews have a separate, short-lived path and never go to Slack.
  */
 class SlackReplyListener : NotificationListenerService() {
 
@@ -28,7 +30,19 @@ class SlackReplyListener : NotificationListenerService() {
             .forEach(::remember)
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) = remember(sbn)
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName == DotNotification.SLACK_PACKAGE) remember(sbn)
+        else if (AppGraph.settings.messages.value) runCatching { AppGraph.inbox.posted(sbn) }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        AppGraph.inbox.remove(sbn.key)
+    }
+
+    override fun onListenerDisconnected() {
+        AppGraph.inbox.clear()
+        routes.set(emptyList())
+    }
 
     private fun remember(sbn: StatusBarNotification) {
         if (sbn.packageName != DotNotification.SLACK_PACKAGE) return
@@ -60,6 +74,7 @@ class SlackReplyListener : NotificationListenerService() {
         fun send(context: Context, names: List<String>, text: String): Boolean {
             val route = routes.get().lastOrNull { DotNotification.matches(it.titles, names) }
             if (route == null) {
+                Trace.SLACK_REPLY("available" to false)
                 Log.d(TAG, "Dot: no Slack notification to reply to")
                 return false
             }
@@ -72,9 +87,11 @@ class SlackReplyListener : NotificationListenerService() {
             RemoteInput.setResultsSource(fill, RemoteInput.SOURCE_FREE_FORM_INPUT)
             return try {
                 route.action.actionIntent.send(context, 0, fill)
+                Trace.SLACK_REPLY("sent" to true)
                 Log.d(TAG, "Dot: replied through a Slack notification")
                 true
             } catch (e: PendingIntent.CanceledException) {
+                Trace.SLACK_REPLY("expired" to true)
                 Log.d(TAG, "Dot: Slack's reply button has expired")
                 routes.updateAndGet { it - route }
                 false

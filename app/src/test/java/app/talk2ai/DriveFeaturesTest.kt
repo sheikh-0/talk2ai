@@ -107,6 +107,18 @@ class DriveFeaturesTest {
         assertFalse(gate.accept(ok))
     }
 
+    @Test fun realtimeCannotCombineLocalReviewWithOtherActions() {
+        val done = response("completed")
+        val call = done.calls.single()
+        for (name in listOf("navigate", "navigate_waze", "whatsapp_call", "call_contact", "compose_sms", "reply_message")) {
+            val review = call.copy(name = name)
+            assertTrue(review.needsLocalReview())
+            val extra = call.copy(name = "play_music", callId = "other")
+            assertFalse(LiveCalls().accept(done.copy(calls = listOf(review, extra))))
+            assertTrue(LiveCalls().accept(done.copy(calls = listOf(review))))
+        }
+    }
+
     @Test fun textTruncationIsNotAnAction() {
         val json = """{"status":"incomplete","output":[{"type":"function_call","name":"navigate","arguments":"{\"destination\":\"$address\"}"}]}"""
         assertTrue(OpenAiProtocol.parse(Json.parseToJsonElement(json).jsonObject, AiModel.GPT_SOL) is Reply.Failed)
@@ -219,5 +231,139 @@ class DriveFeaturesTest {
         }
         advanceUntilIdle()
         assertEquals(listOf(route), acted)
+    }
+
+    @Test fun liveWaitsForOpenAndNeverActsOnAPartialYes() = runTest {
+        val engine = engine()
+        var liveClosed = false
+        var opened = false
+        val listener = object : Listener {
+            override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard =
+                error("Confirmation needs its own recorder")
+            override suspend fun confirm(onOpen: () -> Unit, onPartial: (String) -> Unit): Heard {
+                assertTrue(liveClosed)
+                assertTrue(spoken.single().contains(address))
+                assertEquals(TalkState.Phase.SPEAKING, engine.state.value.phase)
+                onOpen()
+                opened = true
+                assertEquals(TalkState.Phase.LISTENING, engine.state.value.phase)
+                onPartial("Yes")
+                assertTrue(acted.isEmpty())
+                return Heard.Speech("Yes, but wait.")
+            }
+        }
+        engine.startLive(listener) { _, events ->
+            events.act(route)
+            liveClosed = true
+            null
+        }
+        advanceUntilIdle()
+        assertTrue(opened)
+        assertTrue(acted.isEmpty())
+        assertEquals("Navigation cancelled", engine.state.value.message)
+    }
+
+    @Test fun hangingApprovalAndPartialYesTimeOutWithoutActing() = runTest {
+        val engine = engine()
+        var closed = false
+        val listener = object : Listener {
+            override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard = Heard.Speech("navigate")
+            override suspend fun confirm(onOpen: () -> Unit, onPartial: (String) -> Unit): Heard {
+                onOpen()
+                onPartial("yes")
+                try { awaitCancellation() } finally { closed = true }
+            }
+        }
+        engine.start(listener)
+        runCurrent()
+        assertTrue(engine.state.value.active)
+        advanceUntilIdle()
+        assertEquals(5_500L, testScheduler.currentTime)
+        assertTrue(closed)
+        assertFalse(engine.state.value.active)
+        assertTrue(acted.isEmpty())
+        assertEquals("Navigation cancelled", engine.state.value.message)
+    }
+
+    @Test fun noAndAmbiguousSpeechCancelWithoutFollowUpOrDelay() = runTest {
+        for (answer in listOf("no", "нет", "לא", "yes no", "yes, wait")) {
+            val engine = engine()
+            engine.startLive(listen(answer)) { _, events -> events.act(route) }
+            advanceUntilIdle()
+            assertFalse(engine.state.value.active)
+            assertTrue(acted.isEmpty())
+        }
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test fun carTapIsBoundToOnePromptAndCancelsTheRecorder() = runTest {
+        val engine = engine()
+        var closed = 0
+        val waiting = object : Listener {
+            override suspend fun listen(followUp: Boolean, onPartial: (String) -> Unit): Heard {
+                try { awaitCancellation() } finally { closed++ }
+            }
+        }
+        engine.startLive(waiting) { _, events -> events.act(route) }
+        runCurrent()
+        val first = requireNotNull(engine.state.value.confirmationId)
+        engine.answerConfirmation(first, false)
+        advanceUntilIdle()
+        assertTrue(acted.isEmpty())
+        assertEquals(1, closed)
+        engine.startLive(waiting) { _, events -> events.act(route) }
+        runCurrent()
+        val second = requireNotNull(engine.state.value.confirmationId)
+        engine.answerConfirmation(first, true)
+        runCurrent()
+        assertTrue(acted.isEmpty())
+        engine.answerConfirmation(second, true)
+        engine.answerConfirmation(second, true)
+        advanceUntilIdle()
+        assertEquals(listOf(route), acted)
+        assertEquals(2, closed)
+        assertNull(engine.state.value.confirmationId)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test fun aClearRefusalOrCorrectionNeverGetsAnotherLanguagePass() {
+        for (text in listOf("нет", "No.", "לא", "stop", "yes", "yes but wait", "да нет", "não")) {
+            assertFalse(text, RouteCheck.tryOtherLanguage(text))
+        }
+        assertTrue(RouteCheck.tryOtherLanguage("ес"))
+    }
+
+    @Test fun liveAllowsOneEnglishYesAfterRussianReadback() = runTest {
+        val engine = engine()
+        engine.startLive(listen("Yes!")) { _, events -> events.act(route) }
+        advanceUntilIdle()
+        assertEquals(listOf(route), acted)
+        assertTrue(spoken.single().contains("сигнала"))
+        assertFalse(engine.state.value.active)
+    }
+
+    @Test fun confirmationIncludesEnglishEvenWhenBothSpeechLanguagesDiffer() {
+        val en = SpeechLanguage.ENGLISH
+        val ru = SpeechLanguage.RUSSIAN
+        val he = SpeechLanguage.HEBREW
+        assertEquals(en, app.talk2ai.voice.confirmationAlternate(ru, ru, he))
+        assertEquals(en, app.talk2ai.voice.confirmationAlternate(he, ru, he))
+        assertEquals(ru, app.talk2ai.voice.confirmationAlternate(en, ru, null))
+        assertNull(app.talk2ai.voice.confirmationAlternate(en, en, null))
+    }
+
+    @Test fun phoneHandoffRequestsDirectionsAndKeepsOneEncodedDestination() {
+        val value = "Oceanário + 2 & 3 #4, $address"
+        val uri = app.talk2ai.actions.phoneDestination(value)
+        assertTrue(uri.startsWith("google.navigation:q=Ocean%C3%A1rio%20%2B"))
+        assertTrue(uri.endsWith("&mode=d"))
+        assertEquals(1, uri.count { it == '&' })
+        assertEquals(value, java.net.URLDecoder.decode(uri.substringAfter("q=").substringBefore("&"), "UTF-8"))
+    }
+
+    @Test fun readbackKeepsAccentedLatinAddressesTogether() {
+        val parts = app.talk2ai.voice.SpokenText.parts("Едем в Oceanário de Lisboa? Скажите да.", SpeechLanguage.RUSSIAN.locale)
+        assertEquals(listOf("ru", "en", "ru"), parts.map { it.locale.language })
+        assertEquals("Oceanário de Lisboa?", parts[1].text)
     }
 }

@@ -23,12 +23,14 @@ class GeminiLiveTest {
     private val transcripts = mutableListOf<String>()
     private val sent = mutableListOf<JsonObject>()
     private val played = mutableListOf<Byte>()
+    private var listenCount = 0
+    private var follow = false
     private var opened = false
     private var closed = false
     private var outputsClosed = 0
     private var lastMessage = ""
     private val events = object : LiveEvents {
-        override fun listening() { assertTrue(opened) }
+        override fun listening() { assertTrue(opened); listenCount++ }
         override fun speaking() {}
         override fun thinking() {}
         override fun partial(text: String) {}
@@ -64,7 +66,7 @@ class GeminiLiveTest {
                 }
             },
             instructions = { "Driver" }, voice = GeminiVoice.Kore, interrupt = true,
-            followUp = { false }, blocked = blocked, onUsage = {},
+            followUp = { follow && listenCount == 1 }, blocked = blocked, onUsage = {},
             output = { object : VoiceOutput {
                 override fun play(pcm: ByteArray) { played.addAll(pcm.toList()) }
                 override suspend fun awaitPlayed() {}
@@ -126,6 +128,52 @@ class GeminiLiveTest {
         assertNull(runSession(ready, speech, response, """{"serverContent":{"interrupted":true}}""", done, speech, response, done))
         assertEquals(2, outputsClosed)
         assertEquals(2, transcripts.size)
+    }
+
+    @Test fun waitForMoreInputDoesNotEndAnUnfinishedQuestion() {
+        val more = """{"serverContent":{"turnComplete":true,"waitingForInput":true}}"""
+        val rest = """{"serverContent":{"inputTranscription":{"text":" בבקשה"}}}"""
+        assertNull(runSession(ready, speech, more, rest, response, done))
+        assertTrue(transcripts.first().endsWith("50 בבקשה"))
+        assertEquals(2, listenCount)
+    }
+
+    @Test fun intermediateCompletionDoesNotRunToolsOrClosePlayback() {
+        val processing = """{"serverContent":{"turnComplete":true,"interactionStatus":"IN_PROGRESS"}}"""
+        assertNull(runSession(ready, speech, route, response, processing, response, done))
+        assertEquals(8, played.size)
+        assertEquals(1, actions.size)
+        assertEquals(1, outputsClosed)
+    }
+
+    @Test fun followUpStartsOnlyAfterOutputIsClosedAndKeepsBothTurns() {
+        follow = true
+        assertNull(runSession(ready, speech, response, done, speech, response, done))
+        assertEquals(2, listenCount)
+        assertEquals(2, outputsClosed)
+        assertEquals(4, transcripts.size)
+    }
+
+    @Test fun vadProtectsTheFirstSyllableAndAllowsPauses() {
+        val config = GeminiLiveProtocol.setup("", GeminiVoice.Kore, false).obj("setup")!!
+            .obj("realtimeInputConfig")!!.obj("automaticActivityDetection")!!
+        assertEquals("END_SENSITIVITY_LOW", config.str("endOfSpeechSensitivity"))
+        assertTrue(config.str("prefixPaddingMs")!!.toInt() >= 200)
+        assertTrue(config.str("silenceDurationMs")!!.toInt() >= 900)
+    }
+
+    @Test fun aSingleEmptyNoiseTurnDoesNotEndListening() {
+        assertNull(runSession(ready, done, speech, response, done))
+        assertEquals(2, transcripts.size)
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun bothInputLanguagesAndExplicitReplyPreferenceReachLive() {
+        val prompt = AssistantPrompt.system(java.time.LocalDate.now(), "Russian", false,
+            live = true, secondLanguageName = "Ukrainian", answerLanguageName = "French")
+        assertTrue("Russian and Ukrainian" in prompt)
+        assertTrue("always reply in French" in prompt)
+        assertFalse("reply in the language the user speaks" in prompt)
     }
 
     @Test fun pendingToolsRequireSuccessfulCompletion() {

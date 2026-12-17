@@ -100,8 +100,9 @@ object GeminiProtocol : Protocol {
     override fun retryWithoutSearch(response: JsonResponse) =
         response.status == STATUS_BAD_REQUEST && errorStatus(response) == "INVALID_ARGUMENT" && errorReasons(response).isEmpty()
 
-    override fun errorSummary(response: JsonResponse) =
-        "HTTP ${response.status} ${errorStatus(response) ?: ""} ${errorReasons(response).joinToString(",")}".trim()
+    override fun errorCode(response: JsonResponse) =
+        errorReasons(response).map { ApiError.from(it) }.firstOrNull { it != ApiError.UNKNOWN }
+            ?: ApiError.from(errorStatus(response))
 
     private fun errorStatus(response: JsonResponse): String? = response.body?.get("error").obj()?.get("status").str()
 

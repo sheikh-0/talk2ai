@@ -1,5 +1,6 @@
 package app.talk2ai
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.os.SystemClock
 import android.util.Log
 import app.talk2ai.assistant.Assistant
@@ -10,8 +11,13 @@ import app.talk2ai.assistant.Turn
 class TracingAssistant(private val delegate: Assistant) : Assistant {
     override suspend fun reply(history: List<Turn>): Reply {
         val started = SystemClock.elapsedRealtime()
+        Trace.REQUEST("history" to history.size)
         val reply = delegate.reply(history)
         val ms = SystemClock.elapsedRealtime() - started
+        val done = reply as? Reply.Done
+        Trace.RESPONSE("ok" to (done != null), "ms" to ms, "model" to done?.usage?.model,
+            "inputTokens" to done?.usage?.inputTokens, "outputTokens" to done?.usage?.outputTokens,
+            "chars" to done?.text?.length, "tools" to done?.actions?.size)
         when (reply) {
             is Reply.Done -> Log.d(
                 TAG,
@@ -19,7 +25,7 @@ class TracingAssistant(private val delegate: Assistant) : Assistant {
                     "${reply.usage?.outputTokens} out, ${reply.usage?.searches} searches, ${reply.text.length} chars, " +
                     "actions ${reply.actions.map { it.toolName }} in $ms ms",
             )
-            is Reply.Failed -> Log.d(TAG, "reply(${history.size} turns) failed in $ms ms: ${reply.message}")
+            is Reply.Failed -> Log.d(TAG, "reply(${history.size} turns) failed in $ms ms")
         }
         return reply
     }

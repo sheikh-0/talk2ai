@@ -1,6 +1,7 @@
 package app.talk2ai.live
 
 import app.talk2ai.talk.LiveEvents
+import app.talk2ai.assistant.AssistantTools
 
 /** Audio transcripts can arrive after response.done. Commit only complete, correctly ordered pairs. */
 internal class LiveTurns(private val events: LiveEvents) {
@@ -37,6 +38,13 @@ internal class LiveTurns(private val events: LiveEvents) {
     }
 }
 
+/** These requests need a local readback or handoff. Never report success to the model first. */
+internal fun LiveEvent.Call.needsLocalReview() = when (name) {
+    AssistantTools.NAVIGATE, AssistantTools.WAZE, AssistantTools.CALL, AssistantTools.WHATSAPP_CALL,
+    AssistantTools.SMS, AssistantTools.REPLY, AssistantTools.READ -> true
+    else -> false
+}
+
 /** Validate final calls as one batch before performing the first side effect. */
 internal class LiveCalls {
     private val seen = mutableSetOf<String>()
@@ -45,8 +53,8 @@ internal class LiveCalls {
     fun accept(done: LiveEvent.ResponseDone): Boolean {
         if (done.status != "completed" || done.calls.isEmpty()) return false
         if (done.id.isNullOrBlank() || ++rounds > 4) return false
-        if (done.calls.any { it.name == "navigate" } && done.calls.size > 1) return false
-        if (done.calls.count { it.name == "navigate" || it.name == "play_music" } > 1) return false
+        if (done.calls.size > 1 && done.calls.any { it.needsLocalReview() }) return false
+        if (done.calls.count { it.name == AssistantTools.PLAY_MUSIC } > 1) return false
         return done.calls.all { it.callId.isNotBlank() && seen.add(it.callId) }
     }
 }

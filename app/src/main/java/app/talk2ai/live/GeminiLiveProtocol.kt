@@ -35,7 +35,11 @@ internal object GeminiLiveProtocol {
             putJsonObject("outputAudioTranscription") {}
             putJsonObject("realtimeInputConfig") {
                 put("activityHandling", if (interrupt) "START_OF_ACTIVITY_INTERRUPTS" else "NO_INTERRUPTION")
-                putJsonObject("automaticActivityDetection") { put("silenceDurationMs", 750) }
+                putJsonObject("automaticActivityDetection") {
+                    put("prefixPaddingMs", 300)
+                    put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                    put("silenceDurationMs", 1_000)
+                }
             }
             // Keep grounding out of Live sessions, including on projects with zero grounding quota.
             putJsonArray("tools") {
@@ -64,6 +68,10 @@ internal object GeminiLiveProtocol {
         }
     }
 
+    val streamEnd = buildJsonObject {
+        putJsonObject("realtimeInput") { put("audioStreamEnd", true) }
+    }
+
     fun audio(pcm: ByteArray) = buildJsonObject {
         putJsonObject("realtimeInput") {
             putJsonObject("audio") {
@@ -80,7 +88,7 @@ internal object GeminiLiveProtocol {
                     put("id", id)
                     put("name", name)
                     putJsonObject("response") {
-                        put("result", "Queued. Respond briefly. Navigation needs separate approval. Do not call another tool.")
+                        put("result", "Queued for phone review. Do not claim a call, message or route has started or promise a particular map app. Respond briefly. Do not call another tool.")
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package app.talk2ai.voice
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.content.Context
 import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
@@ -31,9 +32,17 @@ class Speaker(private val context: Context, private val language: () -> Locale) 
     override suspend fun readBack(text: String) = speak(text, strict = true)
 
     private suspend fun speak(text: String, strict: Boolean): Boolean {
+        Trace.SPEAK("readback" to strict, "chars" to text.length)
+        val spoken = speakParts(text, strict)
+        Trace.SPEAK_END("ok" to spoken)
+        return spoken
+    }
+
+    private suspend fun speakParts(text: String, strict: Boolean): Boolean {
         val tts = kotlinx.coroutines.withTimeoutOrNull(5_000L) { ready() } ?: return false
         for (part in SpokenText.parts(text, language())) {
             if (tts.setLanguage(part.locale) < TextToSpeech.LANG_AVAILABLE) {
+                Trace.VOICE_UNAVAILABLE("language" to app.talk2ai.settings.SpeechLanguage.forLocale(part.locale))
                 if (strict) return false
                 tts.setLanguage(language())
             }
@@ -85,6 +94,7 @@ class Speaker(private val context: Context, private val language: () -> Locale) 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) = finish(utteranceId, false)
         override fun onError(utteranceId: String?, errorCode: Int) {
+            Trace.VOICE_ERROR("code" to errorCode)
             Log.w(TAG, "Text-to-speech error $errorCode")
             finish(utteranceId, false)
         }

@@ -30,7 +30,7 @@ data class PhoneUi(
     val endWord: Boolean = true,
     val geminiLive: Boolean = true,
     val geminiVoice: GeminiVoice = GeminiVoice.Zephyr,
-    val geminiInterrupt: Boolean = true,
+    val geminiInterrupt: Boolean = false,
     val liveVoice: Boolean = false,
     val liveModel: AiModel = AiModel.GPT_REALTIME,
     val profile: String = "",
@@ -43,6 +43,11 @@ data class PhoneUi(
     val driveError: String? = null,
     val secondLanguage: SpeechLanguage? = null,
     val packs: List<SpeechPack> = emptyList(),
+    val contactsAllowed: Boolean = false,
+    val callsAllowed: Boolean = false,
+    val messages: Boolean = false,
+    val announce: Boolean = false,
+    val incoming: String? = null,
 ) {
     val model: AiModel get() = models.getValue(provider)
     val keyHint: String? get() = keyHints[provider]
@@ -79,5 +84,11 @@ class PhoneActions(
     val onPrepareSpeech: (SpeechLanguage) -> Unit = {},
     val onSecondLanguage: (SpeechLanguage?) -> Unit = {},
     val onForget: (String) -> Unit = {},
+    val onConfirm: (Long, Boolean) -> Unit = { _, _ -> },
+    val onAllowContacts: () -> Unit = {},
+    val onAllowCalls: () -> Unit = {},
+    val onMessages: (Boolean) -> Unit = {},
+    val onAnnounce: (Boolean) -> Unit = {},
+    val onDismissMessage: () -> Unit = {},
     val onSaveProfile: (String) -> Unit = {},
 )

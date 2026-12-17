@@ -1,5 +1,6 @@
 package app.talk2ai.ui
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.Manifest
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -36,6 +37,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
+    private val contactsAllowed = MutableStateFlow(false)
+    private val callsAllowed = MutableStateFlow(false)
+    private val contacts = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshContactPermissions()
+    }
+    private fun refreshContactPermissions() {
+        contactsAllowed.value = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        callsAllowed.value = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+    }
+
     private val micAllowed = MutableStateFlow(false)
     private val slackRepliesAllowed = MutableStateFlow(false)
     private val locationAllowed = MutableStateFlow(false)
@@ -44,6 +55,7 @@ class MainActivity : ComponentActivity() {
     }
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micAllowed.value = granted
+        Trace.PERMISSIONS("mic" to granted)
     }
 
     private val monitor = DriveMonitor(this)
@@ -67,6 +79,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val pause = settings.autoDriveDelay()
                     if (pause > 0) {
+                        Trace.GPS_PAUSED("remainingMs" to pause)
                         autoStatus.value = "Auto-start paused. You can turn on Drive mode manually."
                         delay(pause)
                     }
@@ -85,11 +98,14 @@ class MainActivity : ComponentActivity() {
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startDrive() }
 
     private fun startDrive() {
+        Trace.DRIVE_REQUEST()
         try {
             ContextCompat.startForegroundService(this, Intent(this, DriveService::class.java))
-        } catch (_: IllegalStateException) {
+        } catch (e: IllegalStateException) {
+            Trace.DRIVE_ERROR("error" to e)
             DriveService.error.value = "Start drive mode while the phone app is visible."
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            Trace.DRIVE_ERROR("error" to e)
             DriveService.error.value = "Allow microphone access before starting Drive mode."
         }
     }
@@ -105,14 +121,24 @@ class MainActivity : ComponentActivity() {
             onTalk = { AppGraph.talk(PhoneMicInput(this)) },
             onStop = engine::stop,
             onNewConversation = engine::newConversation,
-            onAllowMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
-            onSelectProvider = {
-                if (it != settings.provider.value) {
-                    engine.newConversation()
-                    settings.setProvider(it)
-                    AppGraph.resetProvider()
+            onConfirm = engine::answerConfirmation,
+            onAllowContacts = { contacts.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.POST_NOTIFICATIONS)) },
+            onAllowCalls = { contacts.launch(arrayOf(Manifest.permission.CALL_PHONE)) },
+            onMessages = { enabled ->
+                settings.setMessages(enabled)
+                if (!enabled) {
+                    if (engine.state.value.local != null) engine.stop()
+                    AppGraph.inbox.clear()
+                    settings.setAnnounce(false)
                 }
             },
+            onAnnounce = settings::setAnnounce,
+            onDismissMessage = {
+                if (engine.state.value.local == AppGraph.inbox.preview.value?.display && engine.state.value.local != null) engine.stop()
+                AppGraph.inbox.clear()
+            },
+            onAllowMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
+            onSelectProvider = AppGraph::chooseProvider,
             onSaveApiKey = { provider, key ->
                 engine.newConversation()
                 settings.setApiKey(provider, key)
@@ -150,6 +176,7 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onDrive = { enabled ->
+                Trace.SETTING("drive" to enabled)
                 if (!enabled) stopService(Intent(this, DriveService::class.java))
                 else if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED) startDrive()
@@ -172,6 +199,11 @@ class MainActivity : ComponentActivity() {
             primaryContainer = Color(0xFF143D3B), onPrimaryContainer = Color(0xFFB6FFF0),
         )
         setContent {
+            val allowedContacts by contactsAllowed.collectAsStateWithLifecycle()
+            val allowedCalls by callsAllowed.collectAsStateWithLifecycle()
+            val messages by settings.messages.collectAsStateWithLifecycle()
+            val announce by settings.announce.collectAsStateWithLifecycle()
+            val incoming by AppGraph.inbox.preview.collectAsStateWithLifecycle()
             val talk by engine.state.collectAsStateWithLifecycle()
             val mic by micAllowed.collectAsStateWithLifecycle()
             val provider by settings.provider.collectAsStateWithLifecycle()
@@ -209,19 +241,36 @@ class MainActivity : ComponentActivity() {
                 namedWake = namedWake, conversationProvider = conversationProvider,
                 autoDrive = autoDrive, autoDriveStatus = autoDriveStatus,
                 facts = facts, drive = drive, driveError = error, secondLanguage = second,
+                contactsAllowed = allowedContacts, callsAllowed = allowedCalls,
+                messages = messages, announce = announce, incoming = incoming?.display,
                 packs = listOfNotNull(language, second).distinct().mapNotNull { packs[it] },
             )
             MaterialTheme(colorScheme = colors) { MainScreen(ui, actions) }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppGraph.phoneVisible = true
+        Trace.PHONE_VISIBLE()
+    }
+
+    override fun onStop() {
+        AppGraph.phoneVisible = false
+        Trace.PHONE_HIDDEN()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshContactPermissions()
         micAllowed.value = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         locationAllowed.value = AppGraph.location.allowed()
         slackRepliesAllowed.value = getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(slackListener())
+        Trace.PERMISSIONS("mic" to micAllowed.value, "location" to locationAllowed.value,
+            "notifications" to slackRepliesAllowed.value)
     }
 
     private fun slackListener() = ComponentName(this, SlackReplyListener::class.java)

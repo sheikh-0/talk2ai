@@ -14,7 +14,10 @@ import java.util.Locale
 /** Something the assistant asked the app to do, besides answering. */
 sealed interface AssistantAction {
     /** Start turn-by-turn navigation (Waze or Google Maps) to [destination], a full address or place name. */
-    data class Navigate(val destination: String) : AssistantAction
+    data class Navigate(val destination: String, val waze: Boolean = false) : AssistantAction
+
+    data class Contact(val operation: Operation, val name: String = "", val body: String = "") : AssistantAction
+    enum class Operation { PHONE, WHATSAPP, SMS, REPLY, READ }
 
     /** Play [query] (song, artist, album or mood) in YouTube Music. */
     data class PlayMusic(val query: String) : AssistantAction
@@ -28,15 +31,19 @@ sealed interface AssistantAction {
     data class Remember(val key: String, val value: String) : AssistantAction
     data class Forget(val key: String) : AssistantAction
 
+    enum class Kind { CONTACT, NAVIGATE, PLAY_MUSIC, SET_LANGUAGE, SET_ANSWER_LANGUAGE, REMEMBER, FORGET }
     /** Stable across R8 builds, without exposing tool arguments. */
-    val toolName: String get() = when (this) {
-        is Navigate -> AssistantTools.NAVIGATE
-        is PlayMusic -> AssistantTools.PLAY_MUSIC
-        is SetLanguage -> AssistantTools.SET_LANGUAGE
-        is SetAnswerLanguage -> AssistantTools.SET_ANSWER_LANGUAGE
-        is Remember -> AssistantTools.REMEMBER
-        is Forget -> AssistantTools.FORGET
+    val kind: Kind get() = when (this) {
+        is Contact -> Kind.CONTACT
+        is Navigate -> Kind.NAVIGATE
+        is PlayMusic -> Kind.PLAY_MUSIC
+        is SetLanguage -> Kind.SET_LANGUAGE
+        is SetAnswerLanguage -> Kind.SET_ANSWER_LANGUAGE
+        is Remember -> Kind.REMEMBER
+        is Forget -> Kind.FORGET
     }
+
+    val toolName: String get() = kind.name.lowercase(Locale.ROOT)
 
     /** A change of settings, which takes effect before the reply is spoken. */
     val isSetting: Boolean get() = this is SetLanguage || this is SetAnswerLanguage || this is Remember || this is Forget
@@ -54,6 +61,12 @@ object AssistantTools {
 
     const val REMEMBER = "remember"
     const val FORGET = "forget"
+    const val CALL = "call_contact"
+    const val WHATSAPP_CALL = "whatsapp_call"
+    const val SMS = "compose_sms"
+    const val REPLY = "reply_message"
+    const val READ = "read_message"
+    const val WAZE = "navigate_waze"
     const val NAVIGATE = "navigate"
     const val PLAY_MUSIC = "play_music"
     const val SET_LANGUAGE = "set_language"
@@ -74,6 +87,12 @@ object AssistantTools {
                     "language of that place (for example 'Rua Augusta 100, Lisboa'), never transliterated.",
             ),
         ),
+        Spec(WAZE, "Navigate when the driver explicitly requests Waze.", Param("destination", "Local spelling of the full destination.")),
+        Spec(CALL, "Request a regular phone call to a saved contact.", Param("name", "Contact name in original script.")),
+        Spec(WHATSAPP_CALL, "Request a WhatsApp voice call. Never substitute a phone call.", Param("name", "Contact name in its original script. Do not translate names.")),
+        Spec(SMS, "Prepare a text to a contact for review in the SMS app.", Param("draft", "Contact name then | then the exact SMS text in the requested language.")),
+        Spec(REPLY, "Reply to the latest displayed incoming WhatsApp or SMS notification only. Never infer the recipient.", Param("body", "Only the dictated reply, translated if explicitly requested. Preserve emojis.")),
+        Spec(READ, "Read the latest message aloud locally.", Param("which", "Always latest.", listOf("latest"))),
         Spec(REMEMBER, "Save or replace one lasting fact only when the driver explicitly asks. Never store credentials.",
             Param("fact", "One key=value pair. Use stable keys like home, work, name or music. Preserve addresses in local script.")),
         Spec(FORGET, "Delete one saved fact only when the driver explicitly asks to forget it.",
@@ -123,7 +142,12 @@ object AssistantTools {
                 if (Memory.validKey(key) && Memory.validValue(fact)) AssistantAction.Remember(key, fact) else null
             }
             FORGET -> Memory.key(value).takeIf(Memory::validKey)?.let(AssistantAction::Forget)
-            NAVIGATE -> value.takeIf { it.length <= 280 && it.none(Char::isISOControl) }?.let(AssistantAction::Navigate)
+            NAVIGATE, WAZE -> value.takeIf { it.length <= 280 && it.none(Char::isISOControl) }
+                ?.let { AssistantAction.Navigate(it, name == WAZE) }
+            CALL, WHATSAPP_CALL -> contact(if (name == CALL) AssistantAction.Operation.PHONE else AssistantAction.Operation.WHATSAPP, value)
+            SMS -> contact(AssistantAction.Operation.SMS, value.substringBefore('|'), value.substringAfter('|', ""))
+            REPLY -> contact(AssistantAction.Operation.REPLY, body = value)
+            READ -> if (value == "latest") AssistantAction.Contact(AssistantAction.Operation.READ) else null
             PLAY_MUSIC -> AssistantAction.PlayMusic(value)
             SET_LANGUAGE -> SpeechLanguage.byTag(value)?.let(AssistantAction::SetLanguage)
             SET_ANSWER_LANGUAGE -> if (value == SAME) {
@@ -135,10 +159,18 @@ object AssistantTools {
         }
     }
 
+    internal fun contact(operation: AssistantAction.Operation, name: String = "", body: String = ""): AssistantAction.Contact? {
+        if (operation != AssistantAction.Operation.REPLY && name.isBlank()) return null
+        if (operation in listOf(AssistantAction.Operation.SMS, AssistantAction.Operation.REPLY) && body.isBlank()) return null
+        if (name.length > 100 || body.length > 1000 || (name + body).any { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) return null
+        return AssistantAction.Contact(operation, name.trim(), body.trim())
+    }
+
     /** What to say when the model called a tool without saying anything. */
     fun spokenFallback(action: AssistantAction): String = when (action) {
         is AssistantAction.Remember -> "Saved."
         is AssistantAction.Forget -> "Forgotten."
+        is AssistantAction.Contact -> "Checking on your phone."
         is AssistantAction.Navigate -> action.destination
         is AssistantAction.PlayMusic -> action.query
         is AssistantAction.SetLanguage -> nativeName(action.language)

@@ -1,5 +1,6 @@
 package app.talk2ai.live
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.os.SystemClock
 import android.util.Log
 import app.talk2ai.assistant.AiModel
@@ -67,6 +68,7 @@ class RealtimeConversation(
     private var muted = false
 
     override suspend fun run(history: List<Turn>, events: LiveEvents): String? = coroutineScope {
+        Trace.LIVE_OPEN("model" to model)
         val prompt = async { instructions(history) }
         val socket = client.newWebSocket(
             Request.Builder().url(RealtimeProtocol.URL + model.id).header("Authorization", "Bearer $key").build(),
@@ -80,6 +82,7 @@ class RealtimeConversation(
                 is Message.Closed -> return@coroutineScope first.problem ?: MSG_UNREACHABLE
                 else -> return@coroutineScope MSG_UNREACHABLE
             }
+            Trace.LIVE_CONNECTED("model" to model)
             Log.d(TAG, "Live: connected, ${model.id}")
             if (!socket.send(RealtimeProtocol.sessionUpdate(prompt.await(), searchEnabled()).toString())) return@coroutineScope MSG_FAILED
             val ready = withTimeoutOrNull(CONNECT_MS) {
@@ -97,6 +100,7 @@ class RealtimeConversation(
                 }
                 true
             }
+            Trace.LIVE_READY("ok" to (ready == true))
             if (ready != true) return@coroutineScope MSG_FAILED
             val stream = try {
                 input.open()
@@ -106,6 +110,7 @@ class RealtimeConversation(
             mic = launch(Dispatchers.IO) { pump(stream, socket) }
             Talk(socket, out, events).run()
         } finally {
+            Trace.LIVE_CLOSED()
             prompt.cancel()
             mic?.cancel()
             socket.close(NORMAL_CLOSURE, null)
@@ -152,6 +157,7 @@ class RealtimeConversation(
         }
 
         private fun finishQuietly(): String? {
+            Trace.LIVE_TIMEOUT("waiting" to waiting, "speaking" to speaking)
             Log.d(TAG, "Live: quiet, ending")
             if (speaking || waiting) return MSG_FAILED
             return if (heardAnything) null else TalkEngine.MSG_NOTHING_HEARD
@@ -161,6 +167,7 @@ class RealtimeConversation(
         private suspend fun handle(event: LiveEvent): String? {
             when (event) {
                 LiveEvent.SpeechStarted -> {
+                    Trace.LIVE_INPUT("start" to true)
                     deadline = SystemClock.elapsedRealtime() + 60_000L
                     waiting = true
                     calls.newTurn()
@@ -170,6 +177,7 @@ class RealtimeConversation(
                     events.listening()
                 }
                 is LiveEvent.SpeechStopped -> {
+                    Trace.LIVE_INPUT("start" to false)
                     turns.stopped(event.id)
                     deadline = SystemClock.elapsedRealtime() + 45_000L
                     events.thinking()
@@ -181,6 +189,7 @@ class RealtimeConversation(
                 is LiveEvent.Heard -> turns.heard(event)
                 is LiveEvent.Audio -> {
                     if (!speaking) {
+                        Trace.LIVE_OUTPUT()
                         speaking = true
                         muted = true
                         events.speaking()
@@ -195,7 +204,8 @@ class RealtimeConversation(
                 is LiveEvent.ResponseDone -> return responseDone(event)
                 is LiveEvent.Failed -> {
                     // Most errors concern one request and the session goes on; some end it.
-                    Log.w(TAG, "Live: error ${event.code}")
+                    Trace.LIVE_ERROR()
+                    Log.w(TAG, "Live: error")
                     if (event.code in FATAL) return errorMessage(event.code)
                 }
                 LiveEvent.Ignored -> Unit
@@ -204,6 +214,7 @@ class RealtimeConversation(
         }
 
         private suspend fun responseDone(done: LiveEvent.ResponseDone): String? {
+            Trace.LIVE_COMPLETE("completed" to (done.status == "completed"), "tools" to done.calls.size)
             done.usage?.let(onUsage)
             if (done.status != "completed") return MSG_FAILED
             if (done.calls.isNotEmpty()) {
@@ -214,8 +225,8 @@ class RealtimeConversation(
                     currentCoroutineContext().ensureActive()
                     blocked()?.let { return it }
                     val result = result(call)
-                    // The engine closes the live mic and performs a local destination readback.
-                    if (call.name == "navigate" && endAfterReply) {
+                    // Close the live mic before local approval. A queued handoff has no success result yet.
+                    if (call.needsLocalReview() && endAfterReply) {
                         out.awaitPlayed()
                         return outcome ?: ""
                     }
@@ -256,6 +267,7 @@ class RealtimeConversation(
                 endAfterReply = true
                 outcome = problem
             }
+            if (call.needsLocalReview()) return "Awaiting local review."
             return problem?.let { "It failed: $it. Tell the user in one short sentence." }
                 ?: "Done. Confirm in a few words, in the user's language."
         }
@@ -303,11 +315,13 @@ class RealtimeConversation(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            Trace.LIVE_CLOSING("code" to code)
             Log.d(TAG, "Live: server closed ($code)")
             messages.trySend(Message.Closed(if (code == NORMAL_CLOSURE) null else MSG_FAILED))
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            Trace.LIVE_ERROR("status" to response?.code, "error" to t)
             Log.w(TAG, "Live: connection failed: ${response?.code ?: t.javaClass.simpleName}")
             messages.trySend(Message.Closed(connectMessage(response?.code)))
         }

@@ -1,5 +1,6 @@
 package app.talk2ai.voice
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -47,7 +48,7 @@ class SpeechPacks(private val app: Context) {
         request.start()
     }
 
-    private inner class Request(val language: SpeechLanguage) {
+    private inner class Request(val language: SpeechLanguage, val retry: Boolean = true) {
         // Never attach EXTRA_AUDIO_SOURCE. The mic pipe is closed before Android parcels this intent.
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -76,8 +77,20 @@ class SpeechPacks(private val app: Context) {
                 override fun onSuccess() = finish(SpeechPack.Stage.READY)
                 override fun onScheduled() = finish(SpeechPack.Stage.QUEUED)
                 override fun onError(error: Int) = guarded {
+                    Trace.PACK_ERROR("language" to language, "code" to error, "canRetry" to retry)
                     Log.d(TAG, "Speech pack ${language.tag} error $error")
                     when (error) {
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
+                            // A pack request made just after a failed listen can hit the same
+                            // unbinding service. Replace the client once, ignoring stale callbacks.
+                            if (retry) {
+                                val replacement = Request(language, retry = false)
+                                active[language] = replacement
+                                main.removeCallbacks(timeout)
+                                main.postDelayed({ replacement.start() }, 500L)
+                                recognizer?.destroy()
+                            } else finish(SpeechPack.Stage.FAILED)
+                        }
                         SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS -> withoutProgress(client)
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> finish(SpeechPack.Stage.UNSUPPORTED)
                         else -> finish(SpeechPack.Stage.FAILED)
@@ -108,12 +121,14 @@ class SpeechPacks(private val app: Context) {
             try {
                 block()
             } catch (e: RuntimeException) {
+                Trace.PACK_ERROR("language" to language, "error" to e)
                 Log.w(TAG, "Speech pack request failed: ${e.javaClass.simpleName}")
                 finish(SpeechPack.Stage.FAILED)
             }
         }
 
         private fun update(stage: SpeechPack.Stage, percent: Int? = null) {
+            Trace.PACK_STATE("language" to language, "stage" to stage, "percent" to percent)
             states.value += language to SpeechPack(language, stage, percent)
         }
 

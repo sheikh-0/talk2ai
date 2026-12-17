@@ -13,6 +13,12 @@ data class TalkState(
     val followUp: Boolean = false,
     /** Why the last conversation stopped, when it wasn't simply finished. */
     val message: String? = null,
+    /** Local readout or approval. Never part of model history. */
+    val local: String? = null,
+    /** A tap must refer to the readback currently awaiting approval. */
+    val confirmationId: Long? = null,
+    /** During spoken confirmation, show private details only on the phone screen. */
+    val privateReadback: Boolean = false,
 ) {
     enum class Phase { IDLE, CONNECTING, LISTENING, THINKING, SPEAKING }
 

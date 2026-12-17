@@ -1,6 +1,6 @@
 package app.talk2ai.assistant
 
-/** Who answers. Each has its own key; the user picks one on the phone. */
+/** Who answers. Each has its own key; the user can select a default from either screen. */
 enum class Provider(
     val label: String,
     val company: String,

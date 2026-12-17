@@ -1,5 +1,6 @@
 package app.talk2ai.wake
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,6 +30,7 @@ class DriveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
+            Trace.DRIVE_STOP("notification" to true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -47,12 +49,14 @@ class DriveService : Service() {
             .build()
         try {
             startForeground(17, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            Trace.DRIVE_ERROR("error" to e)
             error.value = "Allow the microphone and start drive mode from the phone."
             stopSelf()
             return START_NOT_STICKY
         }
         instance = this
+        Trace.DRIVE_START("named" to AppGraph.settings.namedWake.value, "maxMs" to MAX_DRIVE_MS)
         enabled.value = true
         error.value = null
         lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Talk2AI:Drive")
@@ -60,14 +64,17 @@ class DriveService : Service() {
         scope.launch {
             try {
                 if (withTimeoutOrNull(MAX_DRIVE_MS) { drive() } == null) {
+                    Trace.DRIVE_EXPIRED()
                     Log.d(TAG, "Drive mode expired after 8 hours")
                     error.value = "Drive mode ended after 8 hours. Turn it on again before your next trip."
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Trace.DRIVE_ERROR("error" to e)
                 error.value = "Drive mode stopped. Check microphone access and try again."
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                Trace.DRIVE_ERROR("error" to e)
                 error.value = "This device cannot load the wake word model."
             } finally {
                 stopSelf()
@@ -80,6 +87,7 @@ class DriveService : Service() {
         val phone = PhoneMicInput(applicationContext)
         KeywordDetector(applicationContext).use { detector ->
             Log.d(TAG, "Wake detector ready, named=${AppGraph.settings.namedWake.value}")
+            Trace.WAKE_READY("named" to AppGraph.settings.namedWake.value)
             val pcm = ByteArray(640)
             while (isActive) {
                 withContext(Dispatchers.Main) { AppGraph.engine.awaitIdle() }
@@ -88,18 +96,33 @@ class DriveService : Service() {
                 var phrase: WakePhrase? = null
                 var request = taps.tryReceive().getOrNull()
                 if (request == null) phone.open().use { stream ->
+                    Trace.WAKE_LISTENING("named" to AppGraph.settings.namedWake.value)
+                    var frames = 0
+                    var silent = 0
                     while (isActive) {
+                        if (AppGraph.engine.state.value.active) break
                         request = taps.tryReceive().getOrNull()
                         if (request != null) break
                         val n = stream.read(pcm)
                         check(n > 0)
+                        // Aggregate only. A muted recorder can keep delivering all-zero frames.
+                        if (pcm[0] == 0.toByte() && pcm[1] == 0.toByte() && (0 until n).all { pcm[it] == 0.toByte() }) silent++
+                        if (++frames == 1500) {
+                            Trace.WAKE_HEARTBEAT("frames" to frames, "silent" to silent,
+                                "named" to AppGraph.settings.namedWake.value)
+                            frames = 0
+                            silent = 0
+                        }
                         phrase = detector.accept(pcm, n, AppGraph.settings.namedWake.value)
                         if (phrase != null) break
                     }
                 }
                 withContext(Dispatchers.Main) {
+                    Trace.WAKE_PAUSED("tap" to (request != null), "phrase" to phrase)
                     if (phrase != null) Log.d(TAG, "Wake phrase accepted, named=${phrase.provider != null}")
-                    AppGraph.startTurn(request ?: phone, wake = request == null, override = phrase?.provider)
+                    if (request != null || phrase != null) {
+                        AppGraph.startTurn(request ?: phone, wake = request == null, override = phrase?.provider)
+                    }
                     AppGraph.engine.awaitIdle()
                 }
                 delay(350) // keep the assistant's own last syllable out of the next detection window
@@ -111,6 +134,7 @@ class DriveService : Service() {
         if (instance === this) {
             instance = null
             AppGraph.settings.pauseAutoDrive()
+            Trace.DRIVE_STOP("destroyed" to true)
             Log.d(TAG, "Drive mode stopped")
             enabled.value = false
             scope.cancel()
@@ -134,7 +158,8 @@ class DriveService : Service() {
         /** Called on main. A tap and a keyword must never start competing audio recorders. */
         fun request(input: AudioInput): Boolean {
             val service = instance ?: return false
-            if (!AppGraph.engine.state.value.active) service.taps.trySend(input)
+            val accepted = !AppGraph.engine.state.value.active && service.taps.trySend(input).isSuccess
+            Trace.DRIVE_TAP("queued" to accepted)
             return true
         }
     }

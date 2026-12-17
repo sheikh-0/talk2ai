@@ -78,7 +78,7 @@ fun AssistantCard(ui: PhoneUi, actions: PhoneActions) {
                     Choice(GeminiVoice.entries, ui.geminiVoice, { it.name }, actions.onGeminiVoice)
                     SwitchRow(
                         title = "Interrupt by voice",
-                        caption = "Keep the microphone streaming during replies. Turn off if speaker echo cuts answers short.",
+                        caption = "Off by default to prevent speaker echo. Turn on to talk over replies, preferably with headphones.",
                         checked = ui.geminiInterrupt,
                         onChange = actions.onGeminiInterrupt,
                     )
@@ -147,8 +147,8 @@ private fun SlackReplies(allowed: Boolean, onAllow: () -> Unit) {
         )
         Caption(
             "Dot answers only messages you send yourself, so your question goes out as a reply to the latest Slack " +
-                "notification from your dot. Talk2AI keeps only that notification's reply button and never reads " +
-                "other notifications. Dot's notifications reach the phone only while Slack on the computer is idle.",
+                "notification from your dot. Talk2AI keeps only that notification's reply button and ignores " +
+                "Slack message text. Dot's notifications reach the phone only while Slack on the computer is idle.",
         )
         if (!allowed) OutlinedButton(onClick = onAllow) { Text("Allow notification access") }
     }

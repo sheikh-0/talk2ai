@@ -40,6 +40,9 @@ internal class LiveAudioOut : VoiceOutput {
         .setBufferSizeInBytes(BUFFER_BYTES)
         .build()
 
+    // The device can require a full streaming buffer before starting. A short "yes"
+    // then never plays, so awaitPlayed() never hands the microphone back.
+    private val threshold = track.setStartThresholdInFrames(RealtimeProtocol.SAMPLE_RATE * 80 / 1000)
     private val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -72,8 +75,13 @@ internal class LiveAudioOut : VoiceOutput {
 
     /** Waits until everything queued so far has been heard. */
     override suspend fun awaitPlayed() {
+        val target = framesQueued
+        if (target == 0L) return
+        // Supply enough silence to restart even after an underrun on the last chunk.
+        // Count it toward later turns on this track, but wait only for actual speech.
+        play(ByteArray(threshold * BYTES_PER_FRAME))
         val limit = android.os.SystemClock.elapsedRealtime() + 60_000
-        while ((track.playbackHeadPosition.toLong() and UNSIGNED) < framesQueued) {
+        while ((track.playbackHeadPosition.toLong() and UNSIGNED) < target) {
             check(!failed && android.os.SystemClock.elapsedRealtime() < limit) { "Audio output stalled" }
             delay(POLL_MS)
         }

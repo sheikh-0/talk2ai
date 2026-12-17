@@ -1,5 +1,6 @@
 package app.talk2ai.voice
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -50,6 +51,7 @@ class CarMicInput(private val carContext: CarContext) : AudioInput {
         requirePermission(carContext)
         val record = CarAudioRecord.create(carContext)
         record.startRecording()
+        Trace.MIC_OPEN("car" to true)
         return object : AudioStream {
             override fun read(buffer: ByteArray): Int = try {
                 record.read(buffer, 0, buffer.size)
@@ -57,7 +59,10 @@ class CarMicInput(private val carContext: CarContext) : AudioInput {
                 -1 // stopped from another thread
             }
 
-            override fun close() = record.stopRecording()
+            override fun close() {
+                Trace.MIC_CLOSED("car" to true)
+                record.stopRecording()
+            }
         }
     }
 }
@@ -80,6 +85,7 @@ class PhoneMicInput(private val context: Context) : AudioInput {
             record.release()
             throw e
         }
+        Trace.MIC_OPEN("car" to false)
         return object : AudioStream {
             override fun read(buffer: ByteArray): Int {
                 val read = record.read(buffer, 0, buffer.size)
@@ -87,6 +93,7 @@ class PhoneMicInput(private val context: Context) : AudioInput {
             }
 
             override fun close() {
+                Trace.MIC_CLOSED("car" to false)
                 record.stop()
                 record.release()
             }

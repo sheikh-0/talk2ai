@@ -1,5 +1,6 @@
 package app.talk2ai.voice
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -21,18 +22,23 @@ class AudioFocus(context: Context) : Focus {
         val newRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(ATTRIBUTES)
             .setOnAudioFocusChangeListener { change ->
+                Trace.FOCUS_CHANGE("change" to change)
                 // A phone call or another assistant took over: end the conversation.
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onLost()
             }
             .build()
         val granted = audioManager?.requestAudioFocus(newRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        Trace.FOCUS("granted" to granted)
         if (granted) request = newRequest else Log.w(TAG, "Audio focus refused; music keeps playing")
         return granted
     }
 
     @Synchronized
     override fun release() {
-        request?.let { audioManager?.abandonAudioFocusRequest(it) }
+        request?.let {
+            Trace.FOCUS_RELEASE()
+            audioManager?.abandonAudioFocusRequest(it)
+        }
         request = null
     }
 

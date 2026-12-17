@@ -1,5 +1,6 @@
 package app.talk2ai.settings
 
+import app.talk2ai.diagnostics.Event as Trace
 import android.content.Context
 import androidx.core.content.edit
 import app.talk2ai.assistant.AiModel
@@ -53,8 +54,10 @@ class TalkSettings(context: Context) {
     /** The language answers are given and read in; null: the language the user speaks. */
     val answerLanguage: StateFlow<SpeechLanguage?> = _answerLanguage.asStateFlow()
 
-    /** The language the voice reads answers in. */
-    val voiceLanguage: SpeechLanguage get() = _answerLanguage.value ?: _language.value
+    /** Per-utterance recognition hint only. Never persist an automatic detection. */
+    internal var detectedLanguage: SpeechLanguage? = null
+    val spokenLanguage: SpeechLanguage get() = detectedLanguage ?: _language.value
+    val voiceLanguage: SpeechLanguage get() = _answerLanguage.value ?: spokenLanguage
 
     private val _shareLocation = MutableStateFlow(prefs.getBoolean(KEY_SHARE_LOCATION, true))
 
@@ -69,6 +72,7 @@ class TalkSettings(context: Context) {
     fun model(provider: Provider): AiModel = _models.value.getValue(provider)
 
     fun setProvider(provider: Provider) {
+        Trace.SETTING("provider" to provider)
         _provider.value = provider
         prefs.edit { putString(KEY_PROVIDER, provider.name) }
     }
@@ -76,27 +80,34 @@ class TalkSettings(context: Context) {
     /** Chooses [model] for its provider; doesn't switch provider. */
     fun setModel(model: AiModel) {
         if (model.live) return
+        Trace.SETTING("model" to model)
         _models.update { it + (model.provider to model) }
         prefs.edit { putString(modelKey(model.provider), model.id) }
     }
 
     fun setWebSearch(enabled: Boolean) {
+        Trace.SETTING("webSearch" to enabled)
         _webSearch.value = enabled
         prefs.edit { putBoolean(KEY_WEB_SEARCH, enabled) }
     }
 
     fun setMonthlyLimit(usd: Int?) {
+        Trace.SETTING("monthlyLimit" to (usd != null), "cleared" to (usd == null))
         val value = usd?.takeIf { it > 0 }
         _monthlyLimitUsd.value = value
         prefs.edit { putInt(KEY_LIMIT, value ?: NO_LIMIT) }
     }
 
     fun setLanguage(language: SpeechLanguage) {
+        Trace.SETTING("language" to language)
+        detectedLanguage = null
+        if (_secondLanguage.value == language && _language.value != language) setSecondLanguage(_language.value)
         _language.value = language
         prefs.edit { putString(KEY_LANGUAGE, language.tag) }
     }
 
     fun setAnswerLanguage(language: SpeechLanguage?) {
+        Trace.SETTING("answerLanguage" to language, "cleared" to (language == null))
         _answerLanguage.value = language
         prefs.edit { if (language == null) remove(KEY_ANSWER_LANGUAGE) else putString(KEY_ANSWER_LANGUAGE, language.tag) }
     }
@@ -104,6 +115,7 @@ class TalkSettings(context: Context) {
     private val _autoDrive = MutableStateFlow(prefs.getBoolean("auto_drive", false))
     val autoDrive = _autoDrive.asStateFlow()
     fun setAutoDrive(enabled: Boolean) {
+        Trace.SETTING("autoDrive" to enabled)
         prefs.edit { putBoolean("auto_drive", enabled); remove("auto_drive_resume") }
         _autoDrive.value = enabled
     }
@@ -118,6 +130,7 @@ class TalkSettings(context: Context) {
     private val _geminiLive = MutableStateFlow(prefs.getBoolean("gemini_live", true))
     val geminiLive = _geminiLive.asStateFlow()
     fun setGeminiLive(enabled: Boolean) {
+        Trace.SETTING("geminiLive" to enabled)
         _geminiLive.value = enabled
         prefs.edit { putBoolean("gemini_live", enabled) }
     }
@@ -127,13 +140,15 @@ class TalkSettings(context: Context) {
     )
     val geminiVoice = _geminiVoice.asStateFlow()
     fun setGeminiVoice(voice: GeminiVoice) {
+        Trace.SETTING("geminiVoice" to voice)
         _geminiVoice.value = voice
         prefs.edit { putString("gemini_voice", voice.name) }
     }
 
-    private val _geminiInterrupt = MutableStateFlow(prefs.getBoolean("gemini_interrupt", true))
+    private val _geminiInterrupt = MutableStateFlow(prefs.getBoolean("gemini_interrupt", false))
     val geminiInterrupt = _geminiInterrupt.asStateFlow()
     fun setGeminiInterrupt(enabled: Boolean) {
+        Trace.SETTING("geminiInterrupt" to enabled)
         _geminiInterrupt.value = enabled
         prefs.edit { putBoolean("gemini_interrupt", enabled) }
     }
@@ -150,6 +165,7 @@ class TalkSettings(context: Context) {
     val liveVoice: StateFlow<Boolean> = _liveVoice.asStateFlow()
 
     fun setLiveVoice(enabled: Boolean) {
+        Trace.SETTING("liveVoice" to enabled)
         _liveVoice.value = enabled
         prefs.edit { putBoolean(KEY_LIVE_VOICE, enabled) }
     }
@@ -163,6 +179,7 @@ class TalkSettings(context: Context) {
 
     fun setLiveModel(model: AiModel) {
         if (model !in AiModel.LIVE) return
+        Trace.SETTING("liveModel" to model)
         _liveModel.value = model
         prefs.edit { putString(KEY_LIVE_MODEL, model.id) }
     }
@@ -173,6 +190,7 @@ class TalkSettings(context: Context) {
     val endWord: StateFlow<Boolean> = _endWord.asStateFlow()
 
     fun setEndWord(enabled: Boolean) {
+        Trace.SETTING("endWord" to enabled)
         _endWord.value = enabled
         prefs.edit { putBoolean(KEY_END_WORD, enabled) }
     }
@@ -203,12 +221,27 @@ class TalkSettings(context: Context) {
         val next = if (value == null) current - key else current + (key to value)
         secrets.edit { putString("facts", Memory.encode(next)) }
         _facts.value = next
+        Trace.SETTING("facts" to next.size, "removed" to (value == null))
         return null
+    }
+
+    private val _messages = MutableStateFlow(prefs.getBoolean("messages", false))
+    val messages = _messages.asStateFlow()
+    fun setMessages(enabled: Boolean) {
+        _messages.value = enabled
+        prefs.edit { putBoolean("messages", enabled) }
+    }
+    private val _announce = MutableStateFlow(prefs.getBoolean("announce", false))
+    val announce = _announce.asStateFlow()
+    fun setAnnounce(enabled: Boolean) {
+        _announce.value = enabled
+        prefs.edit { putBoolean("announce", enabled) }
     }
 
     private val _namedWake = MutableStateFlow(prefs.getBoolean("named_wake", false))
     val namedWake = _namedWake.asStateFlow()
     fun setNamedWake(enabled: Boolean) {
+        Trace.SETTING("namedWake" to enabled)
         _namedWake.value = enabled
         prefs.edit { putBoolean("named_wake", enabled) }
     }
@@ -216,16 +249,20 @@ class TalkSettings(context: Context) {
     private val _secondLanguage = MutableStateFlow(SpeechLanguage.byTag(prefs.getString("second_language", null)))
     val secondLanguage = _secondLanguage.asStateFlow()
     fun setSecondLanguage(language: SpeechLanguage?) {
+        Trace.SETTING("secondLanguage" to language, "cleared" to (language == null))
+        detectedLanguage = null
         _secondLanguage.value = language
         prefs.edit { putString("second_language", language?.tag) }
     }
 
     fun setShareLocation(enabled: Boolean) {
+        Trace.SETTING("shareLocation" to enabled)
         _shareLocation.value = enabled
         prefs.edit { putBoolean(KEY_SHARE_LOCATION, enabled) }
     }
 
     fun setFollowUp(enabled: Boolean) {
+        Trace.SETTING("followUp" to enabled)
         _followUp.value = enabled
         prefs.edit { putBoolean(KEY_FOLLOW_UP, enabled) }
     }
